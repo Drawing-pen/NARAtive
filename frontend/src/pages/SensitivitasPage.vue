@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import api, { errorMessage } from '@/lib/api'
 import { DIMENSIONS, STANDARD_SAFE_MODE, STANDARD_THRESHOLDS, num } from '@/lib/content'
 import TierChip from '@/components/TierChip.vue'
+import TierLock from '@/components/TierLock.vue'
 
 const props = defineProps({ id: { type: String, required: true } })
 
@@ -107,6 +108,13 @@ onMounted(load)
       </button>
     </div>
 
+    <TierLock
+      v-else-if="!editable"
+      tier="high"
+      title="Profil sensitivitas khusus High Tier"
+      text="Atur sendiri kapan paragraf disamarkan di Safe Mode. Akunmu memakai Safe Mode standar yang hanya menyamarkan konten seksual."
+    />
+
     <template v-else>
       <section class="space-y-2">
         <div class="flex flex-wrap items-center gap-2">
@@ -120,16 +128,6 @@ onMounted(load)
         </p>
       </section>
 
-      <section v-if="!editable" class="card flex flex-col gap-4 border-amber bg-amber/10 p-6 sm:flex-row sm:items-center sm:justify-between">
-        <div class="flex items-start gap-3">
-          <Icon icon="lucide:lock" class="mt-0.5 size-5 shrink-0 text-navy" />
-          <div class="space-y-1">
-            <p class="font-semibold text-navy">Khusus pengguna High Tier</p>
-            <p class="text-sm text-muted">Akunmu memakai Safe Mode standar, yang hanya menyamarkan konten seksual. Naikkan ke High Tier untuk mengatur sendiri ambangnya.</p>
-          </div>
-        </div>
-        <RouterLink :to="{ name: 'plans' }" class="btn btn-accent btn-sm shrink-0">Lihat paket</RouterLink>
-      </section>
 
       <p v-if="error" role="alert" class="flex items-start gap-2 rounded-lg bg-danger/10 px-3 py-2.5 text-sm text-danger">
         <Icon icon="lucide:circle-alert" class="mt-0.5 size-4 shrink-0" />
@@ -144,7 +142,7 @@ onMounted(load)
         <article v-for="k in KEYS" :key="k" class="card flex flex-col gap-5 p-6" :class="{ 'opacity-70': !editable }">
           <div class="flex items-start justify-between gap-3">
             <div class="flex items-center gap-3">
-              <span class="grid size-11 place-items-center rounded-xl bg-sand text-navy"><Icon :icon="DIMENSIONS[k].icon" class="size-6" /></span>
+              <span class="grid size-11 place-items-center text-navy"><Icon :icon="DIMENSIONS[k].icon" class="size-6" /></span>
               <h2 class="text-lg font-semibold">{{ DIMENSIONS[k].label }}</h2>
             </div>
             <label class="inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm font-semibold text-navy" :class="{ 'cursor-not-allowed': !editable }">

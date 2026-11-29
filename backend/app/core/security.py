@@ -28,8 +28,9 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 
 def create_access_token(user_id: int) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_minutes)
-    return jwt.encode({"sub": str(user_id), "exp": expire}, settings.secret_key, algorithm=ALGORITHM)
+    now = datetime.now(timezone.utc)
+    expire = now + timedelta(minutes=settings.access_token_minutes)
+    return jwt.encode({"sub": str(user_id), "iat": int(now.timestamp()), "exp": expire}, settings.secret_key, algorithm=ALGORITHM)
 
 
 def _unauthorized(detail: str) -> HTTPException:
@@ -52,6 +53,8 @@ def get_current_user(
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise _unauthorized("Akun tidak ditemukan atau tidak aktif.")
+    if user.password_changed_at is not None and int(payload.get("iat", 0)) < int(user.password_changed_at.replace(tzinfo=timezone.utc).timestamp()):
+        raise _unauthorized("Kata sandi akun diganti. Silakan masuk lagi.")
     return user
 
 
@@ -69,7 +72,6 @@ def ensure_tier(user: User, minimum: str) -> None:
 
 
 def require_tier(minimum: str):
-    """Dependency: tolak (403) pengguna yang tingkatan akunnya di bawah `minimum`."""
     def dependency(user: User = Depends(get_current_user)) -> User:
         ensure_tier(user, minimum)
         return user
@@ -77,7 +79,6 @@ def require_tier(minimum: str):
 
 
 def require_admin(user: User = Depends(get_current_user)) -> User:
-    """Dependency: tolak (403) akun yang bukan admin (R22)."""
     if user.role != "admin":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Fitur ini khusus admin.")
     return user

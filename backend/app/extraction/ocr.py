@@ -3,6 +3,8 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -137,10 +139,103 @@ class PageRead:
         return self.confidence is not None and self.words >= MIN_WORDS and self.confidence < CONFIDENCE
 
 
+def _is_posix() -> bool:
+    return os.name == "posix"
+
+
+def render_png(page) -> bytes:
+    return page.get_pixmap(dpi=settings.ocr_dpi, alpha=False).tobytes("png")
+
+
+def _environment() -> dict:
+    env = dict(os.environ)
+    if settings.ocr_threads > 0:
+        env["OMP_THREAD_LIMIT"] = str(settings.ocr_threads)
+    return env
+
+
+def _launch(command: list[str]) -> list[str]:
+    if settings.ocr_nice > 0 and _is_posix():
+        nice = shutil.which("nice")
+        if nice:
+            return [nice, "-n", str(settings.ocr_nice), *command]
+    return command
+
+
+def read_png(png: bytes) -> PageRead | None:
+    binary, languages = tesseract_binary(), usable_languages()
+    if binary is None or not languages:
+        return None
+    with tempfile.TemporaryDirectory(prefix="ocr-") as folder:
+        base = os.path.join(folder, "halaman")
+        command = [binary, "stdin", base, "-l", languages, "--dpi", str(settings.ocr_dpi)]
+        tessdata = tessdata_dir()
+        if tessdata:
+            command += ["--tessdata-dir", tessdata]
+        command += ["pdf", "tsv"]
+        done = subprocess.run(_launch(command), input=png, capture_output=True, timeout=settings.ocr_timeout, env=_environment())
+        if done.returncode != 0:
+            return None
+        try:
+            pdf = Path(base + ".pdf").read_bytes()
+            tsv = Path(base + ".tsv").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+    confidence, words = parse_tsv(tsv)
+    return PageRead(pdf, confidence, words)
+
+
 def read_tesseract(page) -> PageRead:
+    if tesseract_binary() is not None and usable_languages():
+        read = read_png(render_png(page))
+        if read is not None:
+            return read
     data = recognize(page)
     confidence, words = measure(page)
     return PageRead(data, confidence, words)
+
+
+def count_pages_needing_ocr(pdf) -> int:
+    return sum(1 for page in pdf if page_needs_ocr(page.get_text("text")))
+
+
+class _Reader:
+    """Membaca halaman lewat Tesseract; bila pekerja lebih dari satu, beberapa halaman dikerjakan bersamaan (R43)."""
+
+    def __init__(self, src, workers: int, pages: list[int]):
+        self.src = src
+        self.parallel = workers > 1 and tesseract_binary() is not None and bool(usable_languages())
+        self.pool = ThreadPoolExecutor(max_workers=workers) if self.parallel else None
+        self.window = 2 * workers
+        self.queue = list(pages)
+        self.cursor = 0
+        self.futures = {}
+
+    def _fill(self) -> None:
+        while self.cursor < len(self.queue) and len(self.futures) < self.window:
+            index = self.queue[self.cursor]
+            self.cursor += 1
+            self.futures[index] = self.pool.submit(read_png, render_png(self.src[index]))
+
+    def skip(self, index: int) -> None:
+        future = self.futures.pop(index, None)
+        if future is not None:
+            future.cancel()
+
+    def get(self, index: int) -> PageRead:
+        if not self.parallel:
+            return read_tesseract(self.src[index])
+        self._fill()
+        future = self.futures.pop(index, None)
+        if future is None:
+            future = self.pool.submit(read_png, render_png(self.src[index]))
+        self._fill()
+        read = future.result()
+        return read if read is not None else read_tesseract(self.src[index])
+
+    def close(self) -> None:
+        if self.pool is not None:
+            self.pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _words_known(text: str) -> tuple[int, int]:
@@ -213,66 +308,72 @@ def prepare_pdf(source: str, destination: str, on_page=None, should_stop=None) -
                 log.warning("OCR halaman %d dilewati: %s", index + 1, error)
                 result.skipped += 1
 
-        for index in range(result.pages):
-            if should_stop is not None and should_stop():
-                result.stopped = True
-                return result
-            if page_needs_ocr(src[index].get_text("text")):
-                rescuable = use_vision and len(waiting) < settings.vision_max_pages
-                if rescuable and (mode == "router" or not ready):
-                    waiting.append((index, None))
-                    continue
-                read = None
-                if ready:
-                    try:
-                        read = read_tesseract(src[index])
-                    except Exception as error:
-                        log.warning("OCR halaman %d dilewati: %s", index + 1, error)
-                if read is not None and rescuable and read.low:
-                    waiting.append((index, read))
-                    continue
-                if read is not None:
-                    use_tesseract(index, read)
-                else:
-                    result.skipped += 1
-            finish()
-        if waiting:
-            try:
-                images = [vision.render(src[index]) for index, _ in waiting]
-            except Exception as error:
-                log.warning("Halaman tidak bisa dijadikan gambar untuk dibaca ulang: %s", error)
-                images = None
-            for group in vision.groups([len(i) for i in images]) if images is not None else [list(range(len(waiting)))]:
+        todo = {i for i in range(result.pages) if page_needs_ocr(src[i].get_text("text"))}
+        reader = _Reader(src, settings.ocr_workers if mode != "router" else 1, sorted(todo))
+        try:
+            for index in range(result.pages):
                 if should_stop is not None and should_stop():
                     result.stopped = True
                     return result
-                texts = vision.transcribe_group([images[k] for k in group]) if images is not None else [None] * len(group)
-                for k, text in zip(group, texts):
-                    index, fallback = waiting[k]
-                    if text:
+                if index in todo:
+                    rescuable = use_vision and len(waiting) < settings.vision_max_pages
+                    if rescuable and (mode == "router" or not ready):
+                        reader.skip(index)
+                        waiting.append((index, None))
+                        continue
+                    read = None
+                    if ready:
                         try:
-                            page = src[index]
-                            keep(index, vision.text_page(page.rect.width, page.rect.height, text))
-                            result.vision_pages += 1
-                            finish()
-                            continue
+                            read = reader.get(index)
                         except Exception as error:
-                            log.warning("Hasil pembacaan gambar halaman %d tidak bisa dipakai: %s", index + 1, error)
-                    use_tesseract(index, fallback)
-                    finish()
-        if not replacements:
-            return result
-        with pymupdf.open() as out:
-            for index in range(result.pages):
-                if index in replacements:
-                    with pymupdf.open("pdf", replacements[index]) as recognised:
-                        out.insert_pdf(recognised)
-                else:
-                    out.insert_pdf(src, from_page=index, to_page=index)
-            try:
-                out.set_toc(src.get_toc())
-            except Exception:
-                log.warning("Daftar isi PDF tidak ikut disalin ke berkas kerja.")
-            out.save(destination, garbage=3, deflate=True)
-        result.path = destination
+                            log.warning("OCR halaman %d dilewati: %s", index + 1, error)
+                    if read is not None and rescuable and read.low:
+                        waiting.append((index, read))
+                        continue
+                    if read is not None:
+                        use_tesseract(index, read)
+                    else:
+                        result.skipped += 1
+                finish()
+            if waiting:
+                try:
+                    images = [vision.render(src[index]) for index, _ in waiting]
+                except Exception as error:
+                    log.warning("Halaman tidak bisa dijadikan gambar untuk dibaca ulang: %s", error)
+                    images = None
+                for group in vision.groups([len(i) for i in images]) if images is not None else [list(range(len(waiting)))]:
+                    if should_stop is not None and should_stop():
+                        result.stopped = True
+                        return result
+                    texts = vision.transcribe_group([images[k] for k in group]) if images is not None else [None] * len(group)
+                    for k, text in zip(group, texts):
+                        index, fallback = waiting[k]
+                        if text:
+                            try:
+                                page = src[index]
+                                keep(index, vision.text_page(page.rect.width, page.rect.height, text))
+                                result.vision_pages += 1
+                                finish()
+                                continue
+                            except Exception as error:
+                                log.warning("Hasil pembacaan gambar halaman %d tidak bisa dipakai: %s", index + 1, error)
+                        use_tesseract(index, fallback)
+                        finish()
+            if not replacements:
+                return result
+            with pymupdf.open() as out:
+                for index in range(result.pages):
+                    if index in replacements:
+                        with pymupdf.open("pdf", replacements[index]) as recognised:
+                            out.insert_pdf(recognised)
+                    else:
+                        out.insert_pdf(src, from_page=index, to_page=index)
+                try:
+                    out.set_toc(src.get_toc())
+                except Exception:
+                    log.warning("Daftar isi PDF tidak ikut disalin ke berkas kerja.")
+                out.save(destination, garbage=3, deflate=True)
+            result.path = destination
+        finally:
+            reader.close()
     return result

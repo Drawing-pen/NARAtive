@@ -91,14 +91,20 @@ class TestLayout:
 class TestLogo:
     LOGO = mailer.LOGO_PATH
 
-    @pytest.fixture(params=["code", "instructions", "invoice"])
+    @pytest.fixture(params=["code", "reminder", "suspended", "reactivated", "invoice"])
     def html(self, request, db, user):
         if request.param == "code":
             return templates.verification_email("Rana", CODE, 10).html
+        if request.param == "reminder":
+            user.tier, user.tier_expires_at = "middle", datetime.utcnow() + timedelta(days=2)
+            return templates.subscription_reminder(user, 2).html
+        if request.param == "suspended":
+            return templates.account_suspended("Rana", "Pelanggaran aturan").html
+        if request.param == "reactivated":
+            return templates.account_reactivated("Rana").html
         tx = transaction(db, user, status="paid", paid_at=datetime(2026, 10, 28, 3, 30))
         user.tier_expires_at = datetime(2026, 11, 27)
-        mail = templates.payment_instructions(user, tx) if request.param == "instructions" else templates.invoice(user, tx)
-        return mail.html
+        return templates.invoice(user, tx).html
 
     def test_every_email_shows_the_logo_inline(self, html):
         assert parse(html).images == ["cid:narative-logo"]
@@ -146,40 +152,56 @@ class TestVerificationEmail:
         assert "<" not in templates.verification_email("Rana", CODE, 10).text
 
 
-class TestPaymentInstructions:
-    def test_the_subject_names_the_order(self, db, user):
-        tx = transaction(db, user)
-        assert templates.payment_instructions(user, tx).subject == "Selesaikan pembayaran NARAtive NAR-1-abc123"
+class TestSubscriptionReminder:
+    def plan(self, user, days=2):
+        user.tier, user.tier_expires_at = "middle", datetime(2026, 11, 27, 3, 0)
+        return templates.subscription_reminder(user, days)
 
-    def test_it_lists_what_to_pay_and_where(self, db, user):
-        mail = templates.payment_instructions(user, transaction(db, user))
+    def test_the_subject_names_the_plan_and_the_days(self, user):
+        assert self.plan(user, 3).subject == "Paket Middle NARAtive-mu berakhir 3 hari lagi"
+
+    def test_one_day_and_less_than_a_day_have_their_own_wording(self, user):
+        assert self.plan(user, 1).subject == "Paket Middle NARAtive-mu berakhir besok"
+        assert self.plan(user, 0).subject == "Paket Middle NARAtive-mu berakhir hari ini"
+
+    def test_it_states_the_end_date_in_both_versions(self, user):
+        mail = self.plan(user)
         for body in (mail.text, visible_text(mail.html)):
-            for fragment in ("Paket Middle (30 hari)", "Rp 29.000", "BNI", "8810123456789012", "NAR-1-abc123"):
-                assert fragment in body, fragment
+            assert "27-11-2026" in body and "Middle" in body and "Halo Pengguna" in body
 
-    def test_the_deadline_is_in_wib(self, db, user):
-        mail = templates.payment_instructions(user, transaction(db, user))
+    def test_the_button_opens_the_plans_page(self, user):
+        mail = self.plan(user)
+        assert "https://narative.example.com/berlangganan" in parse(mail.html).links
+        assert "https://narative.example.com/berlangganan" in mail.text
+
+    def test_it_mentions_no_price(self, user):
+        mail = self.plan(user)
+        assert "Rp" not in mail.text and "Rp" not in visible_text(mail.html)
+
+    def test_the_name_is_escaped_in_the_html(self, user):
+        user.name = "<script>x</script>"
+        assert "<script>" not in self.plan(user).html
+
+
+class TestAccountEmails:
+    def test_the_suspension_email_carries_the_reason(self):
+        mail = templates.account_suspended("Rana", "Mengunggah konten yang melanggar aturan")
+        assert mail.subject == "Akunmu di NARAtive ditangguhkan"
         for body in (mail.text, visible_text(mail.html)):
-            assert "29-10-2026 10:00 WIB" in body
+            assert "Mengunggah konten yang melanggar aturan" in body and "Halo Rana" in body
 
-    def test_it_explains_how_to_pay(self, db, user):
-        mail = templates.payment_instructions(user, transaction(db, user))
-        assert "Virtual Account" in mail.text and "Virtual Account" in visible_text(mail.html)
+    def test_the_suspension_email_has_no_login_link(self):
+        mail = templates.account_suspended("Rana", "Alasan cukup panjang")
+        assert parse(mail.html).links == []
 
-    def test_extra_analyses_are_described(self, db, user):
-        mail = templates.payment_instructions(user, transaction(db, user, kind="pay_per_check", plan=None, quantity=3, amount=15000))
-        assert "3 analisis tambahan" in mail.text and "Rp 15.000" in mail.text
+    def test_the_reason_is_escaped_in_the_html_only(self):
+        mail = templates.account_suspended("Rana", "<b>x</b> & <script>y</script>")
+        assert "<script>" not in mail.html and "<b>" not in mail.html and "<script>" in mail.text
 
-    def test_the_simulation_is_called_out(self, db, user):
-        simulated = templates.payment_instructions(user, transaction(db, user, provider="simulated"))
-        real = templates.payment_instructions(user, transaction(db, user, provider="midtrans", order_id="NAR-1-real"))
-        assert "simulasi" in simulated.text.lower() and "simulasi" in visible_text(simulated.html).lower()
-        assert "simulasi" not in real.text.lower()
-
-    def test_the_button_opens_the_payment_history(self, db, user):
-        mail = templates.payment_instructions(user, transaction(db, user))
-        assert "https://narative.example.com/profil#riwayat" in parse(mail.html).links
-        assert "https://narative.example.com/profil#riwayat" in mail.text
+    def test_the_reactivation_email(self):
+        mail = templates.account_reactivated("Rana")
+        assert mail.subject == "Akunmu di NARAtive aktif kembali"
+        assert "Halo Rana" in mail.text and "Halo Rana" in visible_text(mail.html)
 
 
 class TestInvoice:
@@ -341,22 +363,10 @@ class TestWiring:
         body.setdefault("bank", "bca")
         return client.post("/billing/checkout", json=body, headers=auth(user))
 
-    def test_checkout_sends_the_instructions_once(self, client, auth, user, outbox):
-        order = self.checkout(client, auth, user).json()
-        [mail] = outbox
-        assert mail["to"] == user.email and mail["subject"] == f"Selesaikan pembayaran NARAtive {order['order_id']}"
-        assert order["va_number"] in mail["body"] and order["va_number"] in mail["html"]
-
-    def test_opening_or_listing_the_order_does_not_resend(self, client, auth, user, outbox):
-        order = self.checkout(client, auth, user).json()
-        client.get(f"/billing/transactions/{order['order_id']}", headers=auth(user))
-        client.get("/billing/transactions", headers=auth(user))
-        assert len(outbox) == 1
-
-    def test_each_order_gets_its_own_email(self, client, auth, user, outbox):
+    def test_checkout_sends_no_email(self, client, auth, user, outbox):
         self.checkout(client, auth, user)
         self.checkout(client, auth, user, kind="pay_per_check", quantity=2)
-        assert len(outbox) == 2 and outbox[0]["subject"] != outbox[1]["subject"]
+        assert outbox == []
 
     def test_a_failed_checkout_sends_nothing(self, client, auth, user, outbox, monkeypatch):
         monkeypatch.setattr(settings, "cors_origins", "https://narative.example.com")
@@ -367,11 +377,11 @@ class TestWiring:
         assert self.checkout(client, auth, make_user("high"), kind="pay_per_check", quantity=1).status_code == 400
         assert outbox == []
 
-    def test_paying_sends_the_invoice_after_the_instructions(self, client, auth, user, outbox):
+    def test_paying_sends_only_the_invoice(self, client, auth, user, outbox):
         order = self.checkout(client, auth, user).json()
         client.post(f"/billing/transactions/{order['order_id']}/simulate-pay", headers=auth(user))
-        assert [m["subject"].split()[0] for m in outbox] == ["Selesaikan", "Invoice"]
-        assert outbox[1]["html"] and "<table" in outbox[1]["html"]
+        assert [m["subject"].split()[0] for m in outbox] == ["Invoice"]
+        assert outbox[0]["html"] and "<table" in outbox[0]["html"]
 
     def test_paying_twice_still_sends_one_invoice(self, client, auth, user, outbox):
         order = self.checkout(client, auth, user).json()

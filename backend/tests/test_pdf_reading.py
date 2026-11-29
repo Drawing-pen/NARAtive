@@ -244,6 +244,24 @@ class TestProcessRead:
         reader_jobs.process_read(doc_id)
         assert state["stop"] is True and leftovers() == [] and ANALYSED == []
 
+    def test_deletion_between_stop_check_and_progress_save_cancels_the_job(self, db, owner, monkeypatch, caplog):
+        doc_id = reading(db, owner, make_pdf(BOOK)).id
+
+        def prepare(source, destination, on_page=None, should_stop=None):
+            assert not should_stop()
+            with SessionLocal() as other:
+                other.delete(other.get(models.Document, doc_id))
+                other.commit()
+            on_page(len(BOOK))
+            pytest.fail("Pembacaan harus berhenti setelah dokumen dihapus")
+
+        monkeypatch.setattr(ocr, "prepare_pdf", prepare)
+        reader_jobs.process_read(doc_id)
+
+        assert db.get(models.Document, doc_id) is None
+        assert not any(record.levelname == "ERROR" for record in caplog.records)
+        assert used(db, owner) == 0 and leftovers() == [] and ANALYSED == []
+
     def test_an_unknown_document_is_ignored(self):
         reader_jobs.process_read(99999)
 
@@ -350,9 +368,20 @@ class TestUploadEndpoint:
         epub = make_epub([("a.xhtml", f"<h1>Bab</h1><p>{prose(3)}</p>")])
         assert upload(client, auth, owner, epub, "Novel.epub", "application/epub+zip").status_code == 413
 
-    def test_the_default_limit_is_100_megabytes(self):
+    def test_the_default_limit_is_10_megabytes(self):
         from app.core.config import Settings
-        assert Settings(_env_file=None).max_upload_mb == 100
+        assert Settings(_env_file=None).max_upload_mb == 10
+
+    def test_a_file_exactly_at_the_limit_passes_the_size_check_and_one_byte_more_does_not(self, client, auth, owner, monkeypatch):
+        monkeypatch.setattr(settings, "max_upload_mb", 1)
+        exactly = upload(client, auth, owner, b"x" * (1024 * 1024), "Pas.epub", "application/epub+zip")
+        assert exactly.status_code != 413
+        over = upload(client, auth, owner, b"x" * (1024 * 1024 + 1), "Lebih.epub", "application/epub+zip")
+        assert over.status_code == 413 and over.json()["detail"] == "Berkas terlalu besar: maksimal 1 MB."
+
+    def test_the_test_books_of_the_project_fit_in_the_default_limit(self):
+        from app.core.config import Settings
+        assert Settings(_env_file=None).max_upload_mb >= 8
 
     def test_an_epub_is_still_read_at_once(self, client, db, auth, owner):
         epub = make_epub([("a.xhtml", f"<h1>Bab Satu</h1><p>{prose(3)}</p>"), ("b.xhtml", f"<h1>Bab Dua</h1><p>{prose(3, 4)}</p>")])

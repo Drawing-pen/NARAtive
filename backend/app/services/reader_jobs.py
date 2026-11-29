@@ -4,14 +4,15 @@ import queue
 import re
 import threading
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.config import settings
 from app.db.database import SessionLocal
 from app.db.models import Chapter, Document, Paragraph, User
 from app.extraction import ocr
 from app.extraction.reader import read_document
-from app.services import billing, doc_type, jobs
+from app.services import billing, doc_type, jobs, language
 
 log = logging.getLogger("uvicorn.error")
 
@@ -70,10 +71,12 @@ def _gone(db, doc_id: int) -> bool:
 
 
 def _fail(db, doc_id: int, reason: str) -> None:
-    doc = db.get(Document, doc_id)
-    if doc is not None:
-        doc.status, doc.failure_reason = "failed", reason
-        db.commit()
+    db.execute(
+        update(Document)
+        .where(Document.id == doc_id, Document.status == "reading")
+        .values(status="failed", failure_reason=reason)
+    )
+    db.commit()
 
 
 def process_read(doc_id: int) -> None:
@@ -115,17 +118,21 @@ def process_read(doc_id: int) -> None:
             doc.status, doc.read_pages = "not_novel", doc.page_count
             db.commit()
             return
+        doc.language = language.detect([block.text for _, block in parsed.blocks])
         doc.chapters = [Chapter(number=i + 1, title=t[:255]) for i, t in enumerate(parsed.titles)]
         doc.paragraphs = [Paragraph(idx=i, chapter_no=n, text=b.text, markdown=b.markdown, kind=b.kind) for i, (n, b) in enumerate(parsed.blocks)]
         doc.paragraph_count = len(parsed.blocks)
         doc.read_pages = doc.page_count
         doc.status = "queued"
-        billing.consume_analysis(db, db.get(User, doc.user_id))
+        doc.quota_source = billing.consume_analysis(db, db.get(User, doc.user_id))
         db.commit()
         jobs.enqueue(doc_id)
-    except Exception:
-        log.exception("Pembacaan dokumen %s gagal", doc_id)
+    except Exception as error:
         db.rollback()
+        if isinstance(error, StaleDataError) and _gone(db, doc_id):
+            log.info("Pembacaan dokumen %s dihentikan karena dokumen sudah dihapus.", doc_id)
+            return
+        log.exception("Pembacaan dokumen %s gagal", doc_id)
         _fail(db, doc_id, GENERIC)
     finally:
         db.close()

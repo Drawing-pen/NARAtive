@@ -63,7 +63,7 @@ class TestRename:
     def test_the_name_is_tidied(self, client, auth, user):
         assert rename(client, auth, user, "  Rana    Afifah  ").json()["name"] == "Rana Afifah"
 
-    @pytest.mark.parametrize("name", ["", "   ", "x" * 101])
+    @pytest.mark.parametrize("name", ["", "   ", "x" * 51])
     def test_a_bad_name_is_rejected(self, client, db, auth, user, name):
         before = user.name
         assert rename(client, auth, user, name).status_code == 422
@@ -71,7 +71,7 @@ class TestRename:
         assert db.get(models.User, user.id).name == before
 
     def test_the_longest_allowed_name_is_accepted(self, client, auth, user):
-        assert rename(client, auth, user, "x" * 100).status_code == 200
+        assert rename(client, auth, user, "x" * 50).status_code == 200
 
     def test_only_the_own_account_changes(self, client, db, auth, user, make_user):
         other = make_user("free")
@@ -86,7 +86,8 @@ class TestRename:
 
 class TestChangePassword:
     def test_the_new_password_works_and_the_old_one_does_not(self, client, auth, user):
-        assert change(client, auth, user).status_code == 204
+        res = change(client, auth, user)
+        assert res.status_code == 200 and res.json()["access_token"] and res.json()["user"]["email"] == user.email
         assert login(client, user.email, NEW_PASSWORD).status_code == 200
         assert login(client, user.email, PASSWORD).status_code == 401
 
@@ -105,8 +106,8 @@ class TestChangePassword:
         assert login(client, user.email, PASSWORD).status_code == 200
 
     def test_eight_and_seventy_two_characters_are_allowed(self, client, auth, user):
-        assert change(client, auth, user, new="x" * 8).status_code == 204
-        assert change(client, auth, user, current="x" * 8, new="y" * 72).status_code == 204
+        assert change(client, auth, user, new="x" * 8).status_code == 200
+        assert change(client, auth, user, current="x" * 8, new="y" * 72).status_code == 200
 
     def test_the_stored_password_is_hashed(self, client, db, auth, user):
         change(client, auth, user)
@@ -120,19 +121,23 @@ class TestChangePassword:
 
 
 class TestDeleteAccount:
-    def test_the_account_and_everything_it_owns_are_removed(self, client, db, auth, make_user, make_doc, user):
+    def test_the_account_is_anonymised_and_everything_they_read_is_removed_but_payments_stay(self, client, db, auth, make_user, make_doc, user):
         user.tier = "high"
         db.commit()
         make_doc(user, characters=["Budi"])
         series_docs = [make_doc(user, title="A"), make_doc(user, title="B")]
         client.post("/collections", json={"name": "Seri", "document_ids": [d.id for d in series_docs]}, headers=auth(user))
-        client.post("/billing/checkout", json={"kind": "pay_per_check", "quantity": 1, "bank": "bca"}, headers=auth(user))
+        from tests.test_billing import make_tx
+
+        make_tx(db, user, provider="midtrans", status="paid", order_id="NAR-P-keep")
         owner_id = user.id
         assert remove(client, auth, user).status_code == 204
         db.expire_all()
-        assert db.get(models.User, owner_id) is None
-        for model in (models.Document, models.Chapter, models.Paragraph, models.Character, models.Collection, models.Transaction):
+        kept = db.get(models.User, owner_id)
+        assert kept is not None and kept.deleted_at is not None and kept.is_active is False and kept.name == "Akun terhapus"
+        for model in (models.Document, models.Chapter, models.Paragraph, models.Character, models.Collection):
             assert db.query(model).count() == 0, model.__name__
+        assert db.query(models.Transaction).count() == 1
 
     def test_a_wrong_password_deletes_nothing(self, client, db, auth, make_doc, user):
         make_doc(user)

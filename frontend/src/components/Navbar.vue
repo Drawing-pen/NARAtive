@@ -1,13 +1,14 @@
 <script setup>
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { auth, logout } from '@/lib/auth'
+import { auth, hasTier, logout } from '@/lib/auth'
+import ContactButton from '@/components/ContactButton.vue'
 import Logo from '@/components/Logo.vue'
 import RatingBadge from '@/components/RatingBadge.vue'
 import TierChip from '@/components/TierChip.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 
-const props = defineProps({ id: { type: String, required: true }, doc: { type: Object, default: null } })
+const props = defineProps({ id: { type: String, required: true }, doc: { type: Object, default: null }, series: { type: Boolean, default: false }, parent: { type: Object, default: null }, parts: { type: Array, default: () => [] } })
 defineEmits(['navigate'])
 
 const router = useRouter()
@@ -15,11 +16,21 @@ const router = useRouter()
 const LOCK_TITLE = 'Terkunci: dokumen ini bukan novel'
 const novelOnly = [
   { name: 'reader', icon: 'lucide:book-open', label: 'Mode baca' },
-  { name: 'summary', icon: 'lucide:scroll-text', label: 'Rangkuman' },
-  { name: 'characters', icon: 'lucide:contact-round', label: 'Deskripsi tokoh' },
-  { name: 'relations', icon: 'lucide:git-fork', label: 'Relasi tokoh' },
+  { name: 'summary', icon: 'lucide:scroll-text', label: 'Rangkuman', min: 'middle' },
+  { name: 'characters', icon: 'lucide:contact-round', label: 'Deskripsi tokoh', min: 'middle' },
+  { name: 'relations', icon: 'lucide:git-fork', label: 'Relasi tokoh', min: 'middle' },
 ]
-const locked = computed(() => props.doc?.status === 'not_novel')
+const TIER_NAME = { middle: 'Middle', high: 'High' }
+const needs = (item) => (item.min && !hasTier(item.min) ? `Butuh paket ${TIER_NAME[item.min]}` : undefined)
+const seriesItems = [
+  { name: 'whole-reader', icon: 'lucide:book-open', label: 'Mode baca', min: 'high' },
+  { name: 'whole-summary', icon: 'lucide:scroll-text', label: 'Rangkuman', min: 'high' },
+  { name: 'whole-characters', icon: 'lucide:contact-round', label: 'Deskripsi tokoh', min: 'high' },
+  { name: 'whole-relations', icon: 'lucide:git-fork', label: 'Relasi tokoh', min: 'high' },
+]
+const items = computed(() => (props.series ? seriesItems : novelOnly))
+const resultRoute = computed(() => (props.series ? 'whole' : 'document'))
+const locked = computed(() => !props.series && props.doc?.status === 'not_novel')
 
 function keluar() {
   logout()
@@ -37,13 +48,25 @@ const itemCls =
       Kembali ke website
     </RouterLink>
 
+    <RouterLink
+      v-if="parent"
+      data-test="parent-link"
+      :to="parent.whole ? { name: 'whole', params: { id: parent.id } } : { name: 'library' }"
+      class="btn btn-accent btn-sm w-full justify-start"
+      @click="$emit('navigate')"
+    >
+      <Icon :icon="parent.whole ? 'lucide:book-copy' : 'lucide:library'" class="size-4" />
+      <span class="min-w-0 flex-1 truncate text-left">{{ parent.whole ? 'Kembali ke Buku Utuh' : 'Lihat seri di Koleksi' }}<template v-if="parent.name">: {{ parent.name }}</template></span>
+    </RouterLink>
+
     <div class="space-y-3 rounded-xl bg-paper p-4">
-      <p class="eyebrow">Sedang dibuka</p>
+      <p class="eyebrow">{{ series ? 'Buku Utuh' : 'Sedang dibuka' }}</p>
       <template v-if="doc">
         <p class="line-clamp-3 font-display text-lg leading-snug font-semibold text-navy" :title="doc.title">{{ doc.title }}</p>
         <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
-          <RatingBadge :rating="doc.rating" />
-          <span>{{ doc.page_count }} halaman</span>
+          <RatingBadge v-if="doc.rating" :rating="doc.rating" />
+          <span v-if="series && doc.part_count" data-test="part-count">{{ doc.part_count }} bagian ·</span>
+          <span v-if="doc.page_count != null">{{ doc.page_count }} halaman</span>
         </div>
       </template>
       <div v-else class="space-y-2" aria-hidden="true">
@@ -54,23 +77,37 @@ const itemCls =
 
     <nav class="space-y-1" aria-label="Menu buku">
       <p class="eyebrow px-3 pb-1">Utama</p>
-      <RouterLink :to="{ name: 'document', params: { id } }" :class="itemCls" @click="$emit('navigate')">
+      <RouterLink :to="{ name: resultRoute, params: { id } }" :class="itemCls" @click="$emit('navigate')">
         <Icon icon="lucide:chart-no-axes-column" class="size-5" />
         Hasil analisis
       </RouterLink>
-      <RouterLink v-for="item in novelOnly" :key="item.name" :to="{ name: item.name, params: { id } }" :class="itemCls" :title="locked ? LOCK_TITLE : undefined" @click="$emit('navigate')">
+      <RouterLink v-for="item in items" :key="item.name" :to="{ name: item.name, params: { id } }" :class="itemCls" :title="locked ? LOCK_TITLE : needs(item)" @click="$emit('navigate')">
         <Icon :icon="item.icon" class="size-5" />
         <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
         <Icon v-if="locked" data-test="lock" icon="lucide:lock" class="size-4 shrink-0 text-muted" />
+        <template v-else-if="item.min">
+          <Icon v-if="needs(item)" data-test="tier-lock" icon="lucide:lock" class="size-4 shrink-0 text-muted" />
+          <TierChip data-test="tier-chip" :tier="item.min" />
+        </template>
       </RouterLink>
-      <RouterLink :to="{ name: 'sensitivity', params: { id } }" :class="itemCls" @click="$emit('navigate')">
+      <RouterLink v-if="!series" :to="{ name: 'sensitivity', params: { id } }" :class="itemCls" :title="hasTier('high') ? undefined : 'Butuh paket High'" @click="$emit('navigate')">
         <Icon icon="lucide:sliders-horizontal" class="size-5" />
         <span class="min-w-0 flex-1 truncate">Profil sensitivitas</span>
-        <TierChip tier="high" />
+        <Icon v-if="!hasTier('high')" data-test="tier-lock" icon="lucide:lock" class="size-4 shrink-0 text-muted" />
+        <TierChip data-test="tier-chip" tier="high" />
+      </RouterLink>
+    </nav>
+
+    <nav v-if="series && parts.length" class="space-y-1" aria-label="Bagian seri" data-test="parts-nav">
+      <p class="eyebrow px-3 pb-1">Bagian seri</p>
+      <RouterLink v-for="p in parts" :key="p.id" :to="{ name: 'document', params: { id: p.id } }" :class="itemCls" @click="$emit('navigate')">
+        <span class="grid size-5 shrink-0 place-items-center text-xs tabular-nums">{{ p.position }}</span>
+        <span class="min-w-0 flex-1 truncate">{{ p.title }}</span>
       </RouterLink>
     </nav>
 
     <div class="mt-auto space-y-4">
+      <ContactButton label="Ada kendala? Hubungi via WhatsApp" class="w-full justify-start" />
       <div class="flex items-center gap-3 rounded-xl bg-paper p-3">
         <RouterLink :to="{ name: 'profile' }" class="flex min-w-0 flex-1 items-center gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-lavender" title="Buka profil" @click="$emit('navigate')">
           <UserAvatar :name="auth.user?.name" />

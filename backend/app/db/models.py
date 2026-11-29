@@ -21,6 +21,10 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     tier_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)   # NULL = tidak berbatas waktu
     extra_checks: Mapped[int] = mapped_column(Integer, default=0, server_default="0")    # sisa analisis pay-per-check
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)         # soft delete: akun dianonimkan (R36)
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expiry_notified_for: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expiry_reminded_for: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)   # masa berlaku yang sudah diingatkan (R38)
 
     documents: Mapped[list["Document"]] = relationship(back_populates="owner")
 
@@ -95,6 +99,45 @@ class Transaction(Base):
     paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class DeletionLog(Base):
+    """Catatan setiap penghapusan akun atau e-book (R36); tanpa judul, isi, nama, atau email."""
+    __tablename__ = "deletion_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12))                          # account | document
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)    # bukan kunci asing: catatan harus bertahan
+    item_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    detail: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AdminAction(Base):
+    """Log audit penangguhan dan pengaktifan kembali akun oleh admin (R39)."""
+    __tablename__ = "admin_actions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    admin_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    action: Mapped[str] = mapped_column(String(12))                        # suspend | reactivate
+    reason: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PaymentEvent(Base):
+    """Riwayat kejadian satu pesanan: bukti bagi admin bila ada sengketa pembayaran (R35)."""
+    __tablename__ = "payment_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id", ondelete="CASCADE"), index=True)
+    source: Mapped[str] = mapped_column(String(20))
+    gateway_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    gateway_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    payment_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    note: Mapped[str] = mapped_column(String(255), default="")
+    actor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class UsageQuota(Base):
     """Pemakaian analisis per bulan; periode baru = baris baru, jadi kuota otomatis ter-reset (FR-22)."""
     __tablename__ = "usage_quota"
@@ -114,6 +157,14 @@ class Collection(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(150))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)                      # rangkuman gabungan Buku Utuh (R45)
+    summary_status: Mapped[str | None] = mapped_column(String(10), nullable=True)       # running | done | failed
+    summary_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    characters_merge: Mapped[str | None] = mapped_column(Text, nullable=True)
+    characters_merge_status: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    characters_merge_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    characters_merge_basis: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    summary_basis: Mapped[str | None] = mapped_column(String(64), nullable=True)         # sidik susunan seri saat rangkuman dibuat
 
 
 class Document(Base):
@@ -142,6 +193,8 @@ class Document(Base):
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)                 
     summary_status: Mapped[str | None] = mapped_column(String(10), nullable=True)    
+    language: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    quota_source: Mapped[str | None] = mapped_column(String(10), nullable=True)
     characters_status: Mapped[str | None] = mapped_column(String(10), nullable=True) 
     cover_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
     read_pages: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

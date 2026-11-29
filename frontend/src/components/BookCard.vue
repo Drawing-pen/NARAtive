@@ -11,6 +11,7 @@ const props = defineProps({
   number: { type: Number, default: 0 },   
 })
 defineEmits(['delete'])
+const inProgress = computed(() => ['reading', 'queued', 'analyzing'].includes(props.doc.status))
 
 const stageTitle = computed(() => ({ reading: 'Progres membaca berkas', queued: 'Menunggu giliran', analyzing: 'Progres analisis' })[props.doc.status] ?? 'Progres')
 const stageDetail = computed(() => {
@@ -65,7 +66,7 @@ const stageDetail = computed(() => {
           Lihat
         </RouterLink>
         <span v-else class="text-sm text-danger">{{ doc.failure_reason || 'Analisis gagal. Unggah ulang file ini.' }}</span>
-        <button class="btn btn-quiet btn-sm ml-auto !px-2.5 hover:!bg-danger/10 hover:!text-danger" :aria-label="`Hapus ${doc.title}`" title="Hapus dari koleksi" @click="$emit('delete', doc)">
+        <button class="icon-btn icon-btn-danger ml-auto" data-test="remove" :aria-label="inProgress ? `Batalkan analisis ${doc.title}` : `Hapus ${doc.title}`" :title="inProgress ? 'Batalkan analisis' : 'Hapus dari koleksi'" @click="$emit('delete', doc)">
           <Icon icon="lucide:trash-2" class="size-4" />
         </button>
       </div>

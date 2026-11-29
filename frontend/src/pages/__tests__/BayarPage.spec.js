@@ -6,7 +6,7 @@ const get = vi.fn()
 const post = vi.fn()
 const refreshUser = vi.fn()
 const loadSnap = vi.fn()
-const embed = vi.fn()
+const pay = vi.fn()
 
 vi.mock('@/lib/snap', () => ({ loadSnap: (...args) => loadSnap(...args) }))
 vi.mock('@/lib/api', () => ({
@@ -86,8 +86,8 @@ beforeEach(() => {
   post.mockReset()
   refreshUser.mockReset()
   loadSnap.mockReset()
-  loadSnap.mockResolvedValue({ embed })
-  embed.mockReset()
+  loadSnap.mockResolvedValue({ pay })
+  pay.mockReset()
   Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue() } })
   serve()
 })
@@ -228,7 +228,7 @@ describe('tata letak halaman bayar', () => {
     const { w } = await visit('/bayar/NAR-1-abcdef')
     const text = w.find('[data-test="benefits"]').text()
     expect(text).toContain('Yang kamu dapatkan')
-    for (const part of ['300 halaman per unggahan', '15 analisis per bulan', 'Rangkuman cerita per bab', 'Relasi antar tokoh']) expect(text).toContain(part)
+    for (const part of ['300 halaman per unggahan', '15 analisis per bulan', 'Rangkuman cerita otomatis per bab', 'Deskripsi tokoh dan relasi antar tokoh otomatis']) expect(text).toContain(part)
     expect(text).not.toContain('Profil sensitivitas personal')
   })
 
@@ -376,19 +376,24 @@ describe('pesanan menunggu pembayaran', () => {
   })
 })
 
-describe('pesanan Midtrans: metode pembayaran di dalam halaman', () => {
+describe('pesanan Midtrans: jendela pembayaran Snap', () => {
   const open = async (over = MIDTRANS(), tx = SNAP({ provider: 'midtrans', snap_token: 'tok-1' })) => {
     serve({ over, tx })
     return visit('/bayar/NAR-1-abcdef')
   }
+  const handlers = () => pay.mock.calls[0][1]
 
-  it('memuat skrip Snap dengan kunci klien lalu menanam metode pembayaran di wadahnya', async () => {
-    const { w } = await open()
+  it('memuat skrip Snap dengan kunci klien lalu langsung membuka jendela pembayaran dengan token pesanan', async () => {
+    await open()
     expect(loadSnap).toHaveBeenCalledWith('https://snap.test/snap.js', 'KUNCI-KLIEN')
-    expect(w.find('#snap-embed').exists()).toBe(true)
-    expect(embed).toHaveBeenCalledTimes(1)
-    expect(embed.mock.calls[0][0]).toBe('tok-1')
-    expect(embed.mock.calls[0][1].embedId).toBe('snap-embed')
+    expect(pay).toHaveBeenCalledTimes(1)
+    expect(pay.mock.calls[0][0]).toBe('tok-1')
+  })
+
+  it('tidak lagi menanam widget di dalam halaman', async () => {
+    const { w } = await open()
+    expect(w.find('#snap-embed').exists()).toBe(false)
+    expect(w.find('[data-test="embed-placeholder"]').exists()).toBe(false)
   })
 
   it('menampilkan judul pilihan metode, nominal, batas waktu, dan tombol batal', async () => {
@@ -399,39 +404,34 @@ describe('pesanan Midtrans: metode pembayaran di dalam halaman', () => {
     expect(button(w, 'Batalkan pembayaran')).toBeDefined()
   })
 
-  it('menampilkan penampung selama metode pembayaran dimuat lalu menghilangkannya', async () => {
-    let resolve
-    loadSnap.mockReturnValue(new Promise((r) => (resolve = r)))
+  it('saat jendela terbuka memberi tahu dan menyediakan tombol Buka pembayaran', async () => {
     const { w } = await open()
-    expect(w.find('[data-test="embed-placeholder"]').exists()).toBe(true)
-    resolve({ embed })
+    expect(w.find('[data-test="popup-state"]').text()).toContain('Jendela pembayaran Midtrans terbuka')
+    expect(button(w, 'Buka pembayaran')).toBeDefined()
+  })
+
+  it('setelah jendela ditutup menampilkan keadaan tertutup dan tombol membuka ulang jendela yang sama', async () => {
+    const { w } = await open()
+    handlers().onClose()
     await flushPromises()
-    expect(w.find('[data-test="embed-placeholder"]').exists()).toBe(false)
+    expect(w.find('[data-test="popup-state"]').text()).toContain('Jendela pembayaran tertutup')
+    await button(w, 'Buka pembayaran').trigger('click')
+    await flushPromises()
+    expect(pay).toHaveBeenCalledTimes(2)
+    expect(pay.mock.calls[1][0]).toBe('tok-1')
+    expect(w.find('[data-test="popup-state"]').text()).toContain('Jendela pembayaran Midtrans terbuka')
   })
 
-  it('penampung hilang saat gagal memuat dan diganti pesan', async () => {
-    loadSnap.mockRejectedValueOnce(new Error('gagal'))
-    const { w } = await open()
-    expect(w.find('[data-test="embed-placeholder"]').exists()).toBe(false)
-    expect(w.find('[role="alert"]').text()).toContain('Metode pembayaran gagal dimuat')
-  })
-
-  it('tidak menampilkan nomor Virtual Account atau panduan transfer', async () => {
-    const { w } = await open()
-    expect(w.find('[data-test="howto"]').exists()).toBe(false)
-    expect(w.find('[data-test="copy-va"]').exists()).toBe(false)
-  })
-
-  it('tidak menanam ulang saat status diperiksa dan masih menunggu', async () => {
+  it('tidak membuka ulang sendiri saat status diperiksa dan masih menunggu', async () => {
     await open()
     await vi.advanceTimersByTimeAsync(7000)
-    expect(embed).toHaveBeenCalledTimes(1)
+    expect(pay).toHaveBeenCalledTimes(1)
   })
 
-  it('berhasil dari jendela pembayaran langsung memeriksa status tanpa menunggu 3 detik', async () => {
+  it('berhasil dari jendela langsung memeriksa status tanpa menunggu 3 detik', async () => {
     const { w } = await open()
     txState = SNAP({ provider: 'midtrans', snap_token: 'tok-1', status: 'paid', payment_method: 'QRIS' })
-    await embed.mock.calls[0][1].onSuccess({ transaction_status: 'settlement' })
+    await handlers().onSuccess({ transaction_status: 'settlement' })
     await flushPromises()
     expect(w.text()).toContain('Pembayaran berhasil')
     expect(refreshUser).toHaveBeenCalled()
@@ -440,27 +440,40 @@ describe('pesanan Midtrans: metode pembayaran di dalam halaman', () => {
   it('menunggu pembayaran (pending) juga memeriksa status', async () => {
     await open()
     const before = get.mock.calls.length
-    await embed.mock.calls[0][1].onPending({})
+    await handlers().onPending({})
     await flushPromises()
     expect(get.mock.calls.length).toBe(before + 1)
   })
 
-  it('galat dari jendela pembayaran menampilkan pesan', async () => {
+  it('galat dari jendela menampilkan pesan dan tombol untuk mencoba lagi', async () => {
     const { w } = await open()
-    embed.mock.calls[0][1].onError({})
+    handlers().onError({})
     await flushPromises()
     expect(w.find('[role="alert"]').text()).toContain('Pembayaran tidak dapat diproses')
+    await button(w, 'Coba lagi').trigger('click')
+    await flushPromises()
+    expect(pay).toHaveBeenCalledTimes(2)
   })
 
-  it('gagal memuat metode pembayaran menampilkan pesan dan coba lagi yang memuat ulang', async () => {
+  it('menampilkan keadaan menyiapkan selama skrip dimuat lalu menghilangkannya', async () => {
+    let resolve
+    loadSnap.mockReturnValue(new Promise((r) => (resolve = r)))
+    const { w } = await open()
+    expect(w.find('[data-test="popup-preparing"]').text()).toContain('Menyiapkan jendela pembayaran')
+    resolve({ pay })
+    await flushPromises()
+    expect(w.find('[data-test="popup-preparing"]').exists()).toBe(false)
+  })
+
+  it('gagal memuat menampilkan pesan dan Coba lagi memuat ulang lalu membuka jendela', async () => {
     loadSnap.mockRejectedValueOnce(new Error('gagal'))
     const { w } = await open()
     expect(w.find('[role="alert"]').text()).toContain('Metode pembayaran gagal dimuat')
-    expect(embed).not.toHaveBeenCalled()
+    expect(pay).not.toHaveBeenCalled()
     await button(w, 'Coba lagi').trigger('click')
     await flushPromises()
     expect(loadSnap).toHaveBeenCalledTimes(2)
-    expect(embed).toHaveBeenCalledTimes(1)
+    expect(pay).toHaveBeenCalledTimes(1)
   })
 
   it('tanpa kunci klien dari server tidak memuat apa pun dan memberi pesan', async () => {
@@ -480,6 +493,13 @@ describe('pesanan Midtrans: metode pembayaran di dalam halaman', () => {
     serve({ over: MIDTRANS(), tx: SNAP({ provider: 'midtrans', status: 'paid' }) })
     await visit('/bayar/NAR-1-abcdef')
     expect(loadSnap).not.toHaveBeenCalled()
+  })
+
+  it('tidak menampilkan nomor Virtual Account, panduan transfer, atau panel simulasi', async () => {
+    const { w } = await open()
+    expect(w.find('[data-test="howto"]').exists()).toBe(false)
+    expect(w.find('[data-test="copy-va"]').exists()).toBe(false)
+    expect(w.find('[data-test="sim-panel"]').exists()).toBe(false)
   })
 
   it('tidak menyebut OCR, scan, atau gambar', async () => {

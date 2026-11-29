@@ -95,7 +95,8 @@ export async function renameAccount(name) {
 }
 
 export async function changePassword(currentPassword, newPassword) {
-  await api.put('/auth/me/password', { current_password: currentPassword, new_password: newPassword })
+  const { data } = await api.put('/auth/me/password', { current_password: currentPassword, new_password: newPassword })
+  if (data?.access_token) apply(data)
 }
 
 export async function deleteAccount(password) {

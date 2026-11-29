@@ -12,11 +12,16 @@ from app.services.verification import CODE_TTL, MAX_ATTEMPTS, RESEND_COOLDOWN, _
 
 REFUSED = "Kode salah atau sudah kedaluwarsa. Minta kode baru."
 TOO_MANY = "Terlalu banyak percobaan. Minta kode baru."
+NOT_REGISTERED = "Email ini belum pernah terdaftar."
 
 
 def _user(db: Session, email: str) -> User | None:
     user = db.scalar(select(User).where(User.email == email))
     return user if user is not None and user.is_active else None
+
+
+def registered(db: Session, email: str) -> bool:
+    return _user(db, email) is not None
 
 
 def _record(db: Session, email: str) -> PasswordReset | None:
@@ -58,6 +63,7 @@ def reset(db: Session, email: str, code: str, new_password: str) -> User:
         db.commit()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, REFUSED)
     user.password_hash = hash_password(new_password)
+    user.password_changed_at = datetime.utcnow()
     db.delete(row)
     db.commit()
     return user

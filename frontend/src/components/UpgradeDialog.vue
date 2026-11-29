@@ -51,7 +51,7 @@ function go(name, extra = {}) {
     >
       <div class="flex items-start justify-between gap-3">
         <div class="flex items-start gap-3">
-          <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-navy text-amber"><Icon icon="lucide:gem" class="size-5" /></span>
+          <span class="grid size-10 shrink-0 place-items-center text-navy"><Icon icon="lucide:gem" class="size-5" /></span>
           <div class="space-y-1">
             <h2 id="upgrade-judul" class="text-xl font-semibold">Tingkatkan paketmu</h2>
             <p v-if="upgrade.message" class="text-sm text-muted">{{ upgrade.message }}</p>
@@ -72,7 +72,7 @@ function go(name, extra = {}) {
         >
           <div class="flex items-start justify-between gap-2">
             <div class="flex items-center gap-2">
-              <span class="grid size-9 place-items-center rounded-lg bg-sand text-navy"><Icon :icon="p.icon" class="size-5" /></span>
+              <span class="grid size-9 place-items-center text-navy"><Icon :icon="p.icon" class="size-5" /></span>
               <h3 class="text-lg font-semibold">{{ p.name }}</h3>
             </div>
             <span v-if="needed === p.key" class="chip bg-amber text-navy">Dibutuhkan</span>

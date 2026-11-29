@@ -7,7 +7,7 @@ from app.core.plans import PAY_PER_CHECK_MAX
 
 
 class RegisterIn(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=50)
     email: EmailStr
     password: str = Field(min_length=8, max_length=72)
 
@@ -28,7 +28,7 @@ class RegisterIn(BaseModel):
 
 
 class ProfileUpdate(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=50)
 
     _clean_name = field_validator("name")(RegisterIn._clean_name.__func__)
 
@@ -126,6 +126,8 @@ class DocumentOut(BaseModel):
     created_at: datetime
     analyzed_at: datetime | None
     has_cover: bool = False
+    collection_id: int | None = None
+    language: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -261,6 +263,83 @@ class CollectionOut(BaseModel):
     document_ids: list[int]
 
 
+class WholePartOut(BaseModel):
+    id: int
+    position: int
+    title: str
+    page_count: int
+    paragraph_count: int
+    status: str
+    rating: str | None = None
+    age_range: str | None = None
+    adult_percent: float | None = None
+    heaviness: float | None = None
+
+
+class WholeSummaryPartOut(BaseModel):
+    id: int
+    position: int
+    title: str
+    status: str
+    has_summary: bool
+
+
+class WholeSummaryOut(BaseModel):
+    status: str | None = None
+    overall: str | None = None
+    at: datetime | None = None
+    outdated: bool
+    ready: bool
+    parts: list[WholeSummaryPartOut]
+
+
+class WholeCharactersMergeOut(BaseModel):
+    status: str | None = None
+    at: datetime | None = None
+    merged: int
+    applied: bool
+    outdated: bool
+    ready: bool
+    available: bool
+
+
+class UploadCheckOut(BaseModel):
+    kind: str
+    page_count: int
+    ocr_pages: int
+    estimated_minutes: int
+    level: str
+    message: str
+
+
+class RelevanceIn(BaseModel):
+    document_ids: list[int]
+    anchor_id: int | None = None
+
+
+class RelevanceFlagOut(BaseModel):
+    id: int
+    title: str
+    reason: str
+
+
+class RelevanceOut(BaseModel):
+    checked: bool
+    flagged: list[RelevanceFlagOut]
+
+
+class WholeBookOut(RatingOut):
+    id: int
+    name: str
+    part_count: int
+    page_count: int
+    chapter_count: int
+    paragraph_count: int
+    adult_percent: float
+    heaviness: float | None = None
+    parts: list[WholePartOut]
+
+
 class ChapterOut(BaseModel):
     number: int
     title: str
@@ -339,6 +418,7 @@ class AdminUsers(BaseModel):
     total: int
     inactive: int
     per_tier: dict[str, int]
+    deleted: int = 0
     registered: int = 0
     signups: list[DayCount]
 
@@ -355,6 +435,7 @@ class AdminRevenue(BaseModel):
     by_status: dict[str, int]
     by_plan: dict[str, PlanRevenue]
     per_day: list[DayAmount]
+    needs_check: int = 0
 
 
 class FailureReason(BaseModel):
@@ -383,7 +464,45 @@ class GatewaySide(BaseModel):
     method: str | None
 
 
+class PaymentEventOut(BaseModel):
+    at: datetime
+    source: str
+    gateway_status: str | None
+    amount: int | None
+    method: str | None
+    note: str
+    by_admin: bool
+
+
+class AdminPaymentRow(BaseModel):
+    order_id: str
+    kind: str
+    plan: str | None
+    quantity: int
+    amount: int
+    status: str
+    method: str | None
+    provider: str
+    created_at: datetime
+    expires_at: datetime
+    paid_at: datetime | None
+    waiting_minutes: int | None
+    overdue: bool
+    buyer_name: str
+    buyer_email: str
+    buyer_deleted_at: datetime | None = None
+
+
+class AdminPaymentList(BaseModel):
+    total: int
+    items: list[AdminPaymentRow]
+
+
 class PaymentCheckOut(BaseModel):
+    buyer_name: str
+    buyer_email: str
+    buyer_deleted_at: datetime | None = None
+    events: list[PaymentEventOut]
     order_id: str
     provider: str
     kind: str
@@ -418,3 +537,64 @@ class AdminOverviewOut(BaseModel):
     quota: AdminQuota
     period: AdminPeriod
     generated_at: datetime
+
+
+def _clean_reason(value: str, minimum: int) -> str:
+    value = value.strip()
+    if len(value) < minimum:
+        raise ValueError(f"Alasan minimal {minimum} karakter." if minimum else "Alasan tidak valid.")
+    if len(value) > 255:
+        raise ValueError("Alasan maksimal 255 karakter.")
+    return value
+
+
+class AccountLookupIn(BaseModel):
+    email: str = Field(min_length=1, max_length=255)
+
+
+class SuspendIn(BaseModel):
+    reason: str = Field(max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, value: str) -> str:
+        return _clean_reason(value, 5)
+
+
+class ReactivateIn(BaseModel):
+    reason: str = Field(default="", max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, value: str) -> str:
+        return _clean_reason(value, 0)
+
+
+class LastActionOut(BaseModel):
+    action: str
+    reason: str
+    at: datetime
+
+
+class AccountOut(BaseModel):
+    id: int
+    masked_email: str
+    masked_name: str
+    tier: str
+    role: str
+    created_at: datetime
+    status: str
+    last_action: LastActionOut | None
+
+
+class AccountStatusOut(BaseModel):
+    id: int
+    status: str
+
+
+class AuditEntryOut(BaseModel):
+    action: str
+    reason: str
+    at: datetime
+    admin_name: str
+    masked_email: str

@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { auth, logout } from '@/lib/auth'
+import { OFFLINE_MESSAGE } from '@/lib/network'
 import { showUpgrade, tierDenial } from '@/lib/upgrade'
 
 const api = axios.create({
@@ -31,11 +32,11 @@ api.interceptors.response.use(
   },
 )
 
-const FIELD_LABEL = { title: 'Judul', name: 'Nama', email: 'Email', password: 'Kata sandi' }
+const FIELD_LABEL = { title: 'Judul', name: 'Username', email: 'Email', password: 'Kata sandi' }
 
 export function errorMessage(error, fallback = 'Terjadi kesalahan. Coba lagi.') {
   if (error?.tierDenied) return ''
-  if (!error?.response) return 'Tidak dapat terhubung ke server. Pastikan backend sedang berjalan.'
+  if (!error?.response) return typeof navigator !== 'undefined' && navigator.onLine === false ? OFFLINE_MESSAGE : 'Server belum bisa dihubungi. Coba lagi sebentar lagi.'
   const detail = error.response.data?.detail
   if (typeof detail === 'string') return detail
   if (Array.isArray(detail) && detail.length) {

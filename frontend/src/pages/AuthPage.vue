@@ -3,7 +3,10 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { errorMessage } from '@/lib/api'
 import { login, requestPasswordReset, resendCode, resetPassword, startRegistration, verifyRegistration } from '@/lib/auth'
+import ContactButton from '@/components/ContactButton.vue'
+import FieldError from '@/components/FieldError.vue'
 import Logo from '@/components/Logo.vue'
+import { describedBy, useFieldErrors } from '@/lib/validation'
 
 const props = defineProps({ mode: { type: String, required: true } })
 
@@ -23,6 +26,7 @@ const code = ref('')
 const cooldown = ref(0)
 const info = ref('')
 let timer = null
+const { errors, set: setErrors, clear: clearError } = useFieldErrors(['nama', 'email', 'sandi', 'kode'])
 
 const inCodeStep = computed(() => (isRegister.value || isForgot.value) && step.value === 'code')
 
@@ -44,21 +48,23 @@ function nextPath() {
 }
 
 function validate() {
+  const found = {}
   if (inCodeStep.value) {
-    if (!/^\d{6}$/.test(code.value)) return 'Masukkan kode 6 angka dari emailmu.'
-    return isForgot.value && password.value.length < 8 ? 'Kata sandi minimal 8 karakter.' : ''
+    if (!/^\d{6}$/.test(code.value)) found.kode = 'Masukkan kode 6 angka dari emailmu.'
+    if (isForgot.value && password.value.length < 8) found.sandi = 'Kata sandi minimal 8 karakter.'
+    return found
   }
-  if (isRegister.value && !name.value.trim()) return 'Nama wajib diisi.'
-  if (!email.value.trim()) return 'Email wajib diisi.'
-  if (isForgot.value) return ''
-  if (isRegister.value && password.value.length < 8) return 'Kata sandi minimal 8 karakter.'
-  if (!password.value) return 'Kata sandi wajib diisi.'
-  return ''
+  if (isRegister.value && !name.value.trim()) found.nama = 'Username wajib diisi.'
+  if (!email.value.trim()) found.email = 'Email wajib diisi.'
+  if (isForgot.value) return found
+  if (isRegister.value && password.value.length < 8) found.sandi = 'Kata sandi minimal 8 karakter.'
+  else if (!password.value) found.sandi = 'Kata sandi wajib diisi.'
+  return found
 }
 
 async function submit() {
-  error.value = validate()
-  if (error.value) return
+  error.value = ''
+  if (!setErrors(validate())) return
   busy.value = true
   try {
     if (inCodeStep.value) {
@@ -85,6 +91,11 @@ async function submit() {
   } catch (e) {
     const fallback = isForgot.value ? 'Gagal mengatur ulang kata sandi. Coba lagi.' : isRegister.value ? 'Pendaftaran gagal. Coba lagi.' : 'Gagal masuk. Coba lagi.'
     error.value = errorMessage(e, fallback)
+    if (isForgot.value && !inCodeStep.value && e.response?.status === 404) {
+      setErrors({ email: error.value })
+      error.value = ''
+      return
+    }
     if (inCodeStep.value && !isForgot.value && (e.response?.status === 404 || (e.response?.status === 429 && /Mulai pendaftaran lagi/.test(error.value)))) backToForm(error.value)
   } finally {
     busy.value = false
@@ -111,6 +122,7 @@ function backToForm(message = '') {
   step.value = 'form'
   code.value = ''
   info.value = ''
+  clearError()
   clearInterval(timer)
   cooldown.value = 0
   error.value = message
@@ -154,14 +166,18 @@ const otherRoute = computed(() => ({ name: isRegister.value || isForgot.value ? 
               <input
                 id="kode"
                 v-model="code"
+                :aria-invalid="Boolean(errors.kode)"
+                :aria-describedby="describedBy(errors, 'kode')"
                 class="input tracking-[0.4em]"
                 type="text"
                 inputmode="numeric"
                 autocomplete="one-time-code"
                 maxlength="6"
                 placeholder="000000"
+                @input="clearError('kode')"
               />
             </div>
+            <FieldError field="kode" :message="errors.kode" />
             <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
               <button type="button" class="font-semibold text-navy underline decoration-amber decoration-2 underline-offset-4 disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50" :disabled="busy || cooldown > 0" @click="resend">
                 {{ cooldown > 0 ? `Kirim ulang kode (${cooldown} dtk)` : 'Kirim ulang kode' }}
@@ -174,16 +190,18 @@ const otherRoute = computed(() => ({ name: isRegister.value || isForgot.value ? 
             <label for="nama" class="text-sm font-semibold text-navy">Username</label>
             <div class="relative">
               <Icon icon="lucide:user" class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
-              <input id="nama" v-model="name" class="input" type="text" autocomplete="name" maxlength="100" placeholder="Username" />
+              <input id="nama" v-model="name" class="input" type="text" autocomplete="name" maxlength="50" placeholder="Username" :aria-invalid="Boolean(errors.nama)" :aria-describedby="describedBy(errors, 'nama')" @input="clearError('nama')" />
             </div>
+            <FieldError field="nama" :message="errors.nama" />
           </div>
 
           <div v-if="!inCodeStep" class="space-y-1.5">
             <label for="email" class="text-sm font-semibold text-navy">Email</label>
             <div class="relative">
               <Icon icon="lucide:mail" class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
-              <input id="email" v-model="email" class="input" type="email" autocomplete="email" inputmode="email" placeholder="kamu@gmail.com" />
+              <input id="email" v-model="email" class="input" type="email" autocomplete="email" inputmode="email" placeholder="kamu@gmail.com" :aria-invalid="Boolean(errors.email)" :aria-describedby="describedBy(errors, 'email')" @input="clearError('email')" />
             </div>
+            <FieldError field="email" :message="errors.email" />
           </div>
 
           <div v-if="isForgot ? inCodeStep : !inCodeStep" class="space-y-1.5">
@@ -193,15 +211,18 @@ const otherRoute = computed(() => ({ name: isRegister.value || isForgot.value ? 
               <input
                 id="sandi"
                 v-model="password"
+                :aria-invalid="Boolean(errors.sandi)"
+                :aria-describedby="describedBy(errors, 'sandi')"
                 class="input !pr-11"
                 :type="showPassword ? 'text' : 'password'"
                 :autocomplete="isRegister || isForgot ? 'new-password' : 'current-password'"
                 maxlength="72"
                 :placeholder="isRegister || isForgot ? 'Minimal 8 karakter' : 'Kata sandimu'"
+                @input="clearError('sandi')"
               />
               <button
                 type="button"
-                class="absolute top-1/2 right-2 grid size-8 -translate-y-1/2 place-items-center rounded-md text-muted hover:bg-sand hover:text-navy"
+                class="icon-btn absolute top-1/2 right-1 -translate-y-1/2"
                 :aria-label="showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'"
                 :aria-pressed="showPassword"
                 @click="showPassword = !showPassword"
@@ -209,6 +230,7 @@ const otherRoute = computed(() => ({ name: isRegister.value || isForgot.value ? 
                 <Icon :icon="showPassword ? 'lucide:eye-off' : 'lucide:eye'" class="size-4" />
               </button>
             </div>
+            <FieldError field="sandi" :message="errors.sandi" />
             <p v-if="!isRegister && !isForgot" class="text-right text-sm">
               <RouterLink :to="{ name: 'forgot', query: route.query }" class="font-semibold text-navy underline decoration-amber decoration-2 underline-offset-4">
                 Lupa kata sandi?
@@ -236,6 +258,10 @@ const otherRoute = computed(() => ({ name: isRegister.value || isForgot.value ? 
           </RouterLink>
         </p>
       </section>
+
+      <p class="flex justify-center">
+        <ContactButton label="Kendala masuk atau daftar? Hubungi via WhatsApp" topic="kendala masuk atau daftar akun" />
+      </p>
 
       <p class="text-center text-sm">
         <RouterLink :to="{ name: 'home' }" class="inline-flex items-center gap-1.5 text-muted hover:text-navy">

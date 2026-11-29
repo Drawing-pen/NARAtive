@@ -106,7 +106,9 @@ describe('usage', () => {
   it('shows the remaining numbers', async () => {
     const w = await open()
     const text = w.find('[data-test=usage]').text()
-    expect(text).toContain('2 / 3')
+    expect(w.find('[data-test=remaining-total]').text()).toBe('5')
+    expect(w.find('[data-test=remaining-breakdown]').text()).toContain('1 dari paket + 4 analisis tambahan')
+    expect(text).toContain('terpakai 2 dari 3')
     expect(w.find('[data-test=extra]').text()).toBe('4')
     expect(w.find('[data-test=books]').text()).toBe('1 / 3')
     expect(text).toContain('50 halaman')
@@ -345,8 +347,19 @@ describe('delete account', () => {
     expect(w.find('#sandi-hapus').exists()).toBe(false)
     await button(w, 'Hapus akun saya').trigger('click')
     expect(w.find('#sandi-hapus').exists()).toBe(true)
-    expect(button(w, 'Hapus permanen').element.disabled).toBe(true)
+    expect(button(w, 'Hapus permanen').element.disabled).toBe(false)
     expect(deleteAccount).not.toHaveBeenCalled()
+  })
+
+  it('menekan Hapus permanen tanpa kata sandi menampilkan pesan di kolomnya dan tidak memanggil server', async () => {
+    const w = await open()
+    await button(w, 'Hapus akun saya').trigger('click')
+    await w.findAll('form').find((f) => f.find('#sandi-hapus').exists()).trigger('submit')
+    expect(w.find('[data-test="error-sandi-hapus"]').text()).toBe('Masukkan kata sandimu untuk menghapus akun.')
+    expect(w.find('#sandi-hapus').attributes('aria-invalid')).toBe('true')
+    expect(deleteAccount).not.toHaveBeenCalled()
+    await w.find('#sandi-hapus').setValue('x')
+    expect(w.find('[data-test="error-sandi-hapus"]').exists()).toBe(false)
   })
 
   it('deletes and goes to the home page', async () => {
@@ -378,5 +391,187 @@ describe('delete account', () => {
     await button(w, 'Batal').trigger('click')
     expect(w.find('#sandi-hapus').exists()).toBe(false)
     expect(deleteAccount).not.toHaveBeenCalled()
+  })
+})
+
+describe('kesalahan per kolom pada ganti kata sandi', () => {
+  const passwordForm = (w) => w.findAll('form').find((f) => f.find('#sandi-lama').exists())
+
+  it('semua kolom kosong: tiap kolom diberi pesan sendiri dan tombol tidak terkunci', async () => {
+    const w = await open()
+    const form = passwordForm(w)
+    expect(form.find('button[type="submit"]').element.disabled).toBe(false)
+    await form.trigger('submit')
+    expect(w.find('[data-test="error-sandi-lama"]').text()).toBe('Kata sandi saat ini wajib diisi.')
+    expect(w.find('[data-test="error-sandi-baru"]').text()).toBe('Kata sandi baru wajib diisi.')
+    expect(w.find('[data-test="error-sandi-ulang"]').text()).toBe('Ulangi kata sandi baru.')
+    expect(changePassword).not.toHaveBeenCalled()
+  })
+
+  it('kata sandi baru pendek dan konfirmasi berbeda ditandai di kolomnya masing-masing', async () => {
+    const w = await open()
+    await w.find('#sandi-lama').setValue('sandi-lama-1')
+    await w.find('#sandi-baru').setValue('pendek')
+    await w.find('#sandi-ulang').setValue('lain')
+    await passwordForm(w).trigger('submit')
+    expect(w.find('[data-test="error-sandi-baru"]').text()).toBe('Kata sandi baru minimal 8 karakter.')
+    expect(w.find('[data-test="error-sandi-ulang"]').text()).toBe('Konfirmasi kata sandi baru tidak sama.')
+    expect(w.find('[data-test="error-sandi-lama"]').exists()).toBe(false)
+  })
+
+  it('mengetik di kolom menghapus pesan kolom itu saja', async () => {
+    const w = await open()
+    await passwordForm(w).trigger('submit')
+    await w.find('#sandi-lama').setValue('a')
+    expect(w.find('[data-test="error-sandi-lama"]').exists()).toBe(false)
+    expect(w.find('[data-test="error-sandi-baru"]').exists()).toBe(true)
+  })
+})
+
+describe('batas waktu pembayaran di riwayat', () => {
+  it('pesanan menunggu menampilkan batas waktu bayar', async () => {
+    serve(OVERVIEW, [TX({ order_id: 'NAR-1-wait', status: 'pending', expires_at: '2026-10-21T10:00:00' })])
+    const w = await open()
+    expect(w.find('[data-test="pay-before"]').text()).toContain('Bayar sebelum')
+    expect(w.find('[data-test="pay-before"]').text()).toContain('2026')
+    expect(w.find('[data-test="expired-note"]').exists()).toBe(false)
+  })
+
+  it('pesanan kedaluwarsa dijelaskan bukan sebagai gagal dan menyarankan pesanan baru', async () => {
+    serve(OVERVIEW, [TX({ order_id: 'NAR-1-expd', status: 'expired', expires_at: '2026-10-21T10:00:00' })])
+    const w = await open()
+    expect(w.find('[data-test="expired-note"]').text()).toBe('Batas waktu bayar terlewati. Buat pesanan baru bila masih ingin membeli.')
+    expect(w.find('[data-test="transaction"]').text()).toContain('Kedaluwarsa')
+    expect(w.find('[data-test="transaction"]').text()).not.toContain('Gagal')
+    expect(w.find('[data-test="pay-before"]').exists()).toBe(false)
+  })
+
+  it('pesanan berhasil, gagal, dan dibatalkan tidak menampilkan keterangan batas waktu', async () => {
+    serve(OVERVIEW, [
+      TX({ order_id: 'NAR-1-paid', status: 'paid', expires_at: '2026-10-21T10:00:00' }),
+      TX({ order_id: 'NAR-1-fail', status: 'failed', expires_at: '2026-10-21T10:00:00' }),
+      TX({ order_id: 'NAR-1-canc', status: 'cancelled', expires_at: '2026-10-21T10:00:00' }),
+    ])
+    const w = await open()
+    expect(w.find('[data-test="pay-before"]').exists()).toBe(false)
+    expect(w.find('[data-test="expired-note"]').exists()).toBe(false)
+  })
+
+  it('pesanan menunggu tanpa data batas waktu tidak menampilkan baris kosong', async () => {
+    serve(OVERVIEW, [TX({ order_id: 'NAR-1-wait', status: 'pending' })])
+    expect((await open()).find('[data-test="pay-before"]').exists()).toBe(false)
+  })
+})
+
+describe('kolom kata sandi dengan ikon mata', () => {
+  const toggles = (w) => w.findAll('[data-test="toggle-visibility"]')
+
+  it('tiga kolom ganti kata sandi masing-masing punya tombol tampilkan dan sembunyikan', async () => {
+    const w = await open()
+    expect(toggles(w)).toHaveLength(3)
+    for (const id of ['sandi-lama', 'sandi-baru', 'sandi-ulang']) expect(w.find(`#${id}`).attributes('type')).toBe('password')
+  })
+
+  it('menekan ikon mata hanya menampilkan isi kolom miliknya', async () => {
+    const w = await open()
+    await toggles(w)[1].trigger('click')
+    expect(w.find('#sandi-lama').attributes('type')).toBe('password')
+    expect(w.find('#sandi-baru').attributes('type')).toBe('text')
+    expect(w.find('#sandi-ulang').attributes('type')).toBe('password')
+  })
+
+  it('kolom konfirmasi hapus akun juga punya ikon mata', async () => {
+    const w = await open()
+    await button(w, 'Hapus akun saya').trigger('click')
+    expect(toggles(w)).toHaveLength(4)
+    await toggles(w)[3].trigger('click')
+    expect(w.find('#sandi-hapus').attributes('type')).toBe('text')
+  })
+
+  it('berhasil mengganti kata sandi memakai nilai yang diketik dan mengosongkan kolom', async () => {
+    changePassword.mockResolvedValue()
+    const w = await open()
+    await w.find('#sandi-lama').setValue('sandi-lama-1')
+    await w.find('#sandi-baru').setValue('sandi-baru-22')
+    await w.find('#sandi-ulang').setValue('sandi-baru-22')
+    await w.findAll('form').find((f) => f.find('#sandi-lama').exists()).trigger('submit')
+    await flushPromises()
+    expect(changePassword).toHaveBeenCalledWith('sandi-lama-1', 'sandi-baru-22')
+    expect(w.find('#sandi-lama').element.value).toBe('')
+    expect(w.find('[role=status]').text()).toContain('Kata sandi berhasil diganti.')
+  })
+})
+
+describe('hapus akun saat paket berbayar masih aktif', () => {
+  const ACTIVE = { ...OVERVIEW, tier: 'middle', paid_tier: 'middle', tier_expires_at: '2026-12-20T00:00:00' }
+  const openDelete = async (overview) => {
+    serve(overview)
+    const w = await open()
+    await button(w, 'Hapus akun saya').trigger('click')
+    return w
+  }
+  const form = (w) => w.findAll('form').find((f) => f.find('#sandi-hapus').exists())
+
+  it('menampilkan peringatan dengan nama paket dan tanggal berakhir', async () => {
+    const w = await openDelete(ACTIVE)
+    const warning = w.find('[data-test="plan-warning"]')
+    expect(warning.text()).toContain('Paket Middle aktif sampai')
+    expect(warning.text()).toContain('2026')
+    expect(warning.text()).toContain('hangus tanpa pengembalian dana')
+  })
+
+  it('tanpa mencentang pernyataan, penghapusan ditolak dengan pesan di kolomnya', async () => {
+    const w = await openDelete(ACTIVE)
+    await w.find('#sandi-hapus').setValue('sandi-uji-123')
+    await form(w).trigger('submit')
+    expect(w.find('[data-test="error-paham-hangus"]').text()).toBe('Centang dulu bahwa kamu paham paketmu hangus.')
+    expect(deleteAccount).not.toHaveBeenCalled()
+  })
+
+  it('kedua kekurangan ditandai sekaligus', async () => {
+    const w = await openDelete(ACTIVE)
+    await form(w).trigger('submit')
+    expect(w.find('[data-test="error-paham-hangus"]').exists()).toBe(true)
+    expect(w.find('[data-test="error-sandi-hapus"]').exists()).toBe(true)
+  })
+
+  it('setelah mencentang dan mengisi kata sandi, akun dihapus', async () => {
+    deleteAccount.mockResolvedValue()
+    const w = await openDelete(ACTIVE)
+    await w.find('[data-test="understand"]').setValue(true)
+    await w.find('#sandi-hapus').setValue('sandi-uji-123')
+    await form(w).trigger('submit')
+    await flushPromises()
+    expect(deleteAccount).toHaveBeenCalledWith('sandi-uji-123')
+  })
+
+  it('mencentang menghapus pesan kesalahannya', async () => {
+    const w = await openDelete(ACTIVE)
+    await form(w).trigger('submit')
+    await w.find('[data-test="understand"]').setValue(true)
+    expect(w.find('[data-test="error-paham-hangus"]').exists()).toBe(false)
+  })
+
+  it('akun Standard tidak melihat peringatan dan tidak perlu mencentang apa pun', async () => {
+    deleteAccount.mockResolvedValue()
+    const w = await openDelete(OVERVIEW)
+    expect(w.find('[data-test="plan-warning"]').exists()).toBe(false)
+    await w.find('#sandi-hapus').setValue('sandi-uji-123')
+    await form(w).trigger('submit')
+    await flushPromises()
+    expect(deleteAccount).toHaveBeenCalled()
+  })
+
+  it('paket yang sudah kedaluwarsa dianggap Standard sehingga tidak ada peringatan', async () => {
+    const w = await openDelete({ ...OVERVIEW, tier: 'middle', paid_tier: 'free', tier_expires_at: '2026-10-01T00:00:00' })
+    expect(w.find('[data-test="plan-warning"]').exists()).toBe(false)
+  })
+
+  it('membatalkan lalu membuka lagi mengosongkan pernyataan', async () => {
+    const w = await openDelete(ACTIVE)
+    await w.find('[data-test="understand"]').setValue(true)
+    await button(w, 'Batal').trigger('click')
+    await button(w, 'Hapus akun saya').trigger('click')
+    expect(w.find('[data-test="understand"]').element.checked).toBe(false)
   })
 })

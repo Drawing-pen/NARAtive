@@ -340,3 +340,159 @@ describe('teks Markdown', () => {
     })
   })
 })
+
+describe('mode baca berurutan lintas bagian (seri)', () => {
+  const PARTS = [
+    { id: 11, position: 1, title: 'Bulan Satu' },
+    { id: 12, position: 2, title: 'Bulan Dua' },
+  ]
+  const TEXT = {
+    11: [para(0, 1, 'Isi bagian satu bab satu.'), para(1, 2, 'Isi bagian satu bab dua.')],
+    12: [para(0, 1, 'Isi bagian dua bab satu.'), para(1, 2, 'Isi bagian dua bab dua.')],
+  }
+  const httpError = (status, detail) => Object.assign(new Error('x'), { response: { status, data: { detail } } })
+
+  function serveSeries({ whole = { name: 'Trilogi Bulan', parts: PARTS }, wholeError = null, failPart = null, text = TEXT } = {}) {
+    get.mockImplementation(async (url) => {
+      if (url === '/collections/4/whole') {
+        if (wholeError) throw wholeError
+        return { data: whole }
+      }
+      if (url === '/sensitivity') return { data: { thresholds: STANDARD } }
+      const m = url.match(/^\/documents\/(\d+)(\/chapters|\/paragraphs)?$/)
+      if (!m) throw new Error(`url tak terduga: ${url}`)
+      if (failPart && String(failPart) === m[1]) throw new Error('mati')
+      if (m[2] === '/chapters') return { data: CHAPTERS }
+      if (m[2] === '/paragraphs') return { data: text[m[1]] }
+      return { data: { id: Number(m[1]), title: PARTS.find((p) => p.id === Number(m[1])).title, status: 'done' } }
+    })
+  }
+
+  async function openSeries() {
+    const wrapper = mount(ReadingModePage, {
+      props: { series: '4' },
+      global: { stubs: { Icon: true, RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' } } },
+    })
+    await flushPromises()
+    return wrapper
+  }
+
+  const click = async (w, name) => {
+    await w.find(`[data-test="${name}"]`).trigger('click')
+    await flushPromises()
+  }
+
+  it('memuat semua bagian sekaligus dan menjadikannya satu naskah berurutan', async () => {
+    serveSeries()
+    const w = await openSeries()
+    expect(get).toHaveBeenCalledWith('/collections/4/whole')
+    expect(get).toHaveBeenCalledWith('/documents/11/paragraphs')
+    expect(get).toHaveBeenCalledWith('/documents/12/paragraphs')
+    expect(w.text()).toContain('Trilogi Bulan')
+    expect(w.text()).toContain('Bab 1 dari 4')
+    expect(bodyText(w)).toContain('Isi bagian satu bab satu.')
+  })
+
+  it('tiap bab diberi penanda bagian asalnya', async () => {
+    serveSeries()
+    const w = await openSeries()
+    expect(w.find('[data-test="part-marker"]').text()).toContain('Bagian 1 dari 2 · Bulan Satu')
+    expect(w.find('[data-test="part-label"]').text()).toBe('Bagian 1 dari 2: Bulan Satu')
+    await click(w, 'next')
+    expect(w.find('[data-test="part-marker"]').text()).toContain('Bulan Satu')
+    await click(w, 'next')
+    expect(w.text()).toContain('Bab 3 dari 4')
+    expect(w.find('[data-test="part-marker"]').text()).toContain('Bagian 2 dari 2 · Bulan Dua')
+    expect(bodyText(w)).toContain('Isi bagian dua bab satu.')
+  })
+
+  it('daftar bab dikelompokkan per bagian', async () => {
+    serveSeries()
+    const w = await openSeries()
+    const groups = w.findAll('select optgroup')
+    expect(groups.map((g) => g.attributes('label'))).toEqual(['Bagian 1: Bulan Satu', 'Bagian 2: Bulan Dua'])
+    expect(w.findAll('select option')).toHaveLength(4)
+  })
+
+  it('memilih bab dari daftar langsung lompat ke bagian lain', async () => {
+    serveSeries()
+    const w = await openSeries()
+    await w.find('select').setValue('4')
+    expect(bodyText(w)).toContain('Isi bagian dua bab dua.')
+    expect(w.find('[data-test="part-marker"]').text()).toContain('Bulan Dua')
+  })
+
+  it('tombol kiri nonaktif di bab pertama dan aktif setelahnya', async () => {
+    serveSeries()
+    const w = await openSeries()
+    expect(w.find('[data-test="prev"]').attributes('disabled')).toBeDefined()
+    await click(w, 'next')
+    await click(w, 'next')
+    await click(w, 'prev')
+    expect(w.text()).toContain('Bab 2 dari 4')
+  })
+
+  it('di bab terakhir tombol berubah menjadi selesai menuju Buku Utuh', async () => {
+    serveSeries()
+    const w = await openSeries()
+    await click(w, 'next')
+    await click(w, 'next')
+    await click(w, 'next')
+    expect(w.find('[data-test="next"]').exists()).toBe(false)
+    expect(JSON.parse(w.find('[data-test="finish"]').attributes('data-to'))).toEqual({ name: 'whole', params: { id: '4' } })
+  })
+
+  it('paragraf yang dibuka di satu bagian tidak membuka paragraf bernomor sama di bagian lain', async () => {
+    const text = {
+      11: [para(0, 1, 'Intim satu.', { sexual: 0.9 }), para(1, 2, 'Aman.')],
+      12: [para(0, 1, 'Intim dua.', { sexual: 0.9 }), para(1, 2, 'Aman dua.')],
+    }
+    serveSeries({ text })
+    const w = await openSeries()
+    await hiddenButtons(w)[0].trigger('click')
+    expect(hiddenButtons(w)).toHaveLength(0)
+    await w.find('select').setValue('3')
+    expect(hiddenButtons(w)).toHaveLength(1)
+  })
+
+  it('seri satu bagian tetap berfungsi', async () => {
+    serveSeries({ whole: { name: 'Seri Mini', parts: [PARTS[0]] } })
+    const w = await openSeries()
+    expect(w.text()).toContain('Bab 1 dari 2')
+    await click(w, 'next')
+    expect(w.find('[data-test="finish"]').exists()).toBe(true)
+  })
+
+  it('seri tidak ditemukan', async () => {
+    serveSeries({ wholeError: httpError(404, 'Koleksi tidak ditemukan.') })
+    const w = await openSeries()
+    expect(w.find('[data-test="read-error"]').text()).toBe('Seri tidak ditemukan.')
+    expect(w.find('[data-test="back-whole"]').exists()).toBe(true)
+  })
+
+  it('409 menampilkan pesan server', async () => {
+    serveSeries({ wholeError: httpError(409, 'Buku Utuh bisa disusun setelah semua bagian selesai dianalisis. Belum selesai: B.') })
+    const w = await openSeries()
+    expect(w.find('[data-test="read-error"]').text()).toContain('Belum selesai: B.')
+  })
+
+  it('403 menampilkan pesan server', async () => {
+    serveSeries({ wholeError: httpError(403, 'Fitur ini khusus pengguna High Tier.') })
+    const w = await openSeries()
+    expect(w.find('[data-test="read-error"]').text()).toBe('Fitur ini khusus pengguna High Tier.')
+  })
+
+  it('gagal memuat salah satu bagian menampilkan galat', async () => {
+    serveSeries({ failPart: 12 })
+    const w = await openSeries()
+    expect(w.find('[data-test="read-error"]').text()).toBe('Gagal memuat teks e-book.')
+  })
+
+  it('mode buku biasa tidak menampilkan penanda bagian', async () => {
+    serve()
+    const w = await open()
+    expect(w.find('[data-test="part-label"]').exists()).toBe(false)
+    expect(w.find('[data-test="part-marker"]').exists()).toBe(false)
+    expect(w.text()).not.toContain('Lanjut ke bagian berikutnya')
+  })
+})

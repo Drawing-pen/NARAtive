@@ -286,3 +286,59 @@ describe('tombol Unduh PDF untuk akun di bawah High', () => {
     expect(w.find('[data-test="export-locked"]').exists()).toBe(false)
   })
 })
+
+describe('keterangan bahasa naskah', () => {
+  it('naskah berbahasa lain diberi catatan bahwa NARAtive dirancang untuk Indonesia dan Inggris', async () => {
+    const w = await open(DOC({ status: 'done', language: 'other' }))
+    expect(w.find('[data-test="language-warning"]').text()).toBe(
+      'Naskah ini tampaknya bukan berbahasa Indonesia atau Inggris. NARAtive dirancang untuk dua bahasa itu, jadi akurasi deteksi bisa turun.',
+    )
+  })
+
+  it.each(['id', 'en', null, undefined])('bahasa %s tidak diberi catatan', async (language) => {
+    const w = await open(DOC({ status: 'done', language }))
+    expect(w.find('[data-test="language-warning"]').exists()).toBe(false)
+  })
+
+  it('judul panjang tanpa spasi tidak mendorong tombol ubah judul keluar dari kartu', async () => {
+    const w = await open(DOC({ status: 'done', title: '11241076_Tugas_TGA_B_yang_sangat_panjang_tanpa_spasi' }))
+    const classes = w.find('[data-test="doc-title"]').classes().join(' ')
+    expect(classes).toContain('min-w-0')
+    expect(classes).toContain('flex-1')
+    expect(classes).toContain('[overflow-wrap:anywhere]')
+  })
+})
+
+describe('nama berkas PDF hasil analisis', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  async function download(title) {
+    const anchors = []
+    const real = document.createElement.bind(document)
+    vi.spyOn(document, 'createElement').mockImplementation((tag, ...rest) => {
+      const element = real(tag, ...rest)
+      if (tag === 'a') anchors.push(element)
+      return element
+    })
+    URL.createObjectURL = vi.fn(() => 'blob:pdf')
+    URL.revokeObjectURL = vi.fn()
+    const w = await open(DOC({ status: 'done', title, rating: 'Teen' }))
+    const button = w.findAll('button').find((b) => b.text().includes('Unduh hasil (PDF)'))
+    await button.trigger('click')
+    await flushPromises()
+    return anchors.find((a) => a.download)
+  }
+
+  it('judul biasa dipakai apa adanya', async () => {
+    expect((await download('Bulan Satu')).download).toBe('NARAtive - Bulan Satu.pdf')
+  })
+
+  it('simbol pada judul diganti garis bawah sehingga nama tidak bergantung pada peramban', async () => {
+    expect((await download('Judul: "Aneh"/Uji?')).download).toBe('NARAtive - Judul_ _Aneh__Uji_.pdf')
+  })
+
+  it('judul yang hanya spasi memakai nama hasil', async () => {
+    expect((await download('   ')).download).toBe('NARAtive - hasil.pdf')
+  })
+})
+

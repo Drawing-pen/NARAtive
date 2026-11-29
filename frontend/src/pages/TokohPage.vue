@@ -7,12 +7,14 @@ import TierLock from '@/components/TierLock.vue'
 import { useCharacters } from '@/lib/characters'
 import NotNovelNotice from '@/components/NotNovelNotice.vue'
 import ProgressLoader from '@/components/ProgressLoader.vue'
-import { LOADING_TIPS, initials } from '@/lib/content'
+import { LOADING_TIPS, formatDateTime, initials } from '@/lib/content'
 
-const props = defineProps({ id: { type: String, required: true } })
+const props = defineProps({ id: { type: String, required: true }, series: { type: Boolean, default: false } })
 
-const { doc, data, loading, missing, error, locked, starting, start } = useCharacters(() => props.id)
-const canCreate = computed(() => hasTier('middle'))
+const { doc, data, loading, missing, error, locked, starting, start, seriesNotReady, merge, mergeError, mergeStarting, startMerge } = useCharacters(() => props.id, () => props.series)
+const canCreate = computed(() => !props.series && hasTier('middle'))
+const photoPath = (c) => (props.series ? `/collections/${props.id}/whole/characters/${c.id}/photo` : `/documents/${props.id}/characters/${c.id}/photo`)
+const relationsRoute = computed(() => ({ name: props.series ? 'whole-relations' : 'relations', params: { id: props.id } }))
 
 function photoChanged(c, has) {
   c.has_photo = has
@@ -36,7 +38,7 @@ function photoChanged(c, has) {
 
     <template v-else-if="doc">
       <section class="space-y-2">
-        <p class="eyebrow">Deskripsi tokoh</p>
+        <p class="eyebrow">{{ series ? 'Tokoh gabungan' : 'Deskripsi tokoh' }}</p>
         <h1 class="text-3xl leading-tight font-semibold break-words sm:text-4xl">{{ doc.title }}</h1>
       </section>
 
@@ -58,6 +60,12 @@ function photoChanged(c, has) {
         <Icon icon="lucide:hourglass" class="size-10 text-lavender" />
         <p class="max-w-md text-sm text-muted">Tokoh bisa dideteksi setelah analisis buku ini selesai.</p>
         <RouterLink :to="{ name: 'document', params: { id } }" class="btn btn-primary btn-sm">Lihat status analisis</RouterLink>
+      </section>
+
+      <section v-else-if="series && seriesNotReady" class="card grid place-items-center gap-3 px-6 py-14 text-center" data-test="series-not-ready">
+        <Icon icon="lucide:hourglass" class="size-10 text-lavender" />
+        <p class="max-w-md text-sm text-muted">{{ seriesNotReady }}</p>
+        <RouterLink :to="{ name: 'whole', params: { id } }" class="btn btn-primary btn-sm">Kembali ke Buku Utuh</RouterLink>
       </section>
 
       <section v-else-if="!data?.status" class="card grid place-items-center gap-4 px-6 py-14 text-center">
@@ -113,7 +121,7 @@ function photoChanged(c, has) {
         <div class="flex flex-wrap items-center justify-between gap-3">
           <p class="text-sm text-muted">{{ data.characters.length }} tokoh terdeteksi, diurutkan dari yang paling sering disebut.</p>
           <div class="flex flex-wrap gap-2">
-            <RouterLink :to="{ name: 'relations', params: { id } }" class="btn btn-primary btn-sm">
+            <RouterLink :to="relationsRoute" class="btn btn-primary btn-sm">
               <Icon icon="lucide:git-fork" class="size-4" />
               Lihat relasi tokoh
             </RouterLink>
@@ -124,6 +132,27 @@ function photoChanged(c, has) {
           </div>
         </div>
 
+        <section v-if="series && merge" class="card space-y-3 p-5" aria-label="Satukan nama berbeda dengan AI" data-test="merge-card">
+          <p class="eyebrow">Satukan nama berbeda dengan AI</p>
+          <p class="text-sm text-muted">Tokoh disatukan lewat nama yang sama. Untuk tokoh yang disebut dengan nama berbeda di tiap bagian, AI bisa memeriksa kemungkinan mereka orang yang sama.</p>
+          <p v-if="!merge.ready" data-test="merge-unready" class="rounded-lg bg-paper px-3 py-2 text-sm text-navy">Deteksi tokoh di semua bagian dulu sebelum menyatukan dengan AI.</p>
+          <p v-else-if="!merge.available" data-test="merge-unavailable" class="rounded-lg bg-paper px-3 py-2 text-sm text-navy">Layanan AI belum tersedia di server.</p>
+          <p v-if="merge.status === 'running'" data-test="merge-running" class="flex items-center gap-2 rounded-lg bg-paper px-3 py-2 text-sm text-navy">
+            <Icon icon="lucide:loader-circle" class="size-4 animate-spin" />
+            AI sedang memeriksa tokoh… Halaman ini memperbarui diri otomatis.
+          </p>
+          <p v-if="merge.applied" data-test="merge-done" class="text-sm text-navy">
+            {{ merge.merged }} kelompok tokoh disatukan oleh AI<template v-if="merge.at"> · {{ formatDateTime(merge.at) }}</template>.
+          </p>
+          <p v-if="merge.outdated" data-test="merge-outdated" class="rounded-lg bg-amber/25 px-3 py-2 text-sm text-navy">Tokoh seri berubah sejak hasil ini dibuat. Jalankan ulang agar sesuai.</p>
+          <p v-if="merge.status === 'failed'" role="alert" data-test="merge-failed" class="rounded-lg bg-danger/10 px-3 py-2.5 text-sm text-danger">Penyatuan dengan AI gagal. Coba lagi sebentar lagi.</p>
+          <p v-if="mergeError" role="alert" data-test="merge-error" class="rounded-lg bg-danger/10 px-3 py-2.5 text-sm text-danger">{{ mergeError }}</p>
+          <button type="button" data-test="merge-create" class="btn btn-primary btn-sm" :disabled="!merge.ready || !merge.available || merge.status === 'running' || mergeStarting" @click="startMerge">
+            <Icon :icon="mergeStarting ? 'lucide:loader-circle' : 'lucide:sparkles'" class="size-4" :class="{ 'animate-spin': mergeStarting }" />
+            {{ merge.status === 'failed' ? 'Coba lagi' : merge.applied || merge.outdated ? 'Jalankan ulang' : 'Satukan dengan AI' }}
+          </button>
+        </section>
+
         <section class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3" aria-label="Daftar tokoh">
           <article v-for="c in data.characters" :key="c.id" class="card flex flex-col gap-4 p-5">
             <div class="flex items-center gap-3">
@@ -131,7 +160,7 @@ function photoChanged(c, has) {
                 class="grid size-12 shrink-0 place-items-center overflow-hidden rounded-full bg-navy font-display text-lg font-semibold text-white"
                 :aria-hidden="!c.has_photo"
               >
-                <AuthImage :path="`/documents/${id}/characters/${c.id}/photo`" :active="c.has_photo" :version="c.photoVersion ?? 0" :alt="`Foto ${c.name}`">{{ initials(c.name) }}</AuthImage>
+                <AuthImage :path="photoPath(c)" :active="c.has_photo" :version="c.photoVersion ?? 0" :alt="`Foto ${c.name}`">{{ initials(c.name) }}</AuthImage>
               </span>
               <div class="min-w-0 flex-1 space-y-1">
                 <h2 class="truncate text-lg leading-snug font-semibold" :title="c.name">{{ c.name }}</h2>
@@ -140,8 +169,9 @@ function photoChanged(c, has) {
             <p v-if="c.aliases" class="text-xs text-muted">Juga disebut: {{ c.aliases }}</p>
             <p class="text-sm leading-relaxed text-navy/90">{{ c.biodata }}</p>
             <PictureControls
+              v-if="!series"
               class="mt-auto"
-              :path="`/documents/${id}/characters/${c.id}/photo`"
+              :path="photoPath(c)"
               :has-picture="c.has_photo"
               label="Ganti foto"
               @changed="photoChanged(c, $event)"

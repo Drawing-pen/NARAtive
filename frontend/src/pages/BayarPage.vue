@@ -5,6 +5,7 @@ import api, { errorMessage } from '@/lib/api'
 import { auth, refreshUser } from '@/lib/auth'
 import { BANKS, PLAN_DETAILS, SIM_METHODS, TX_STATUS, formatDateTime, rupiah, txItem } from '@/lib/content'
 import { loadSnap } from '@/lib/snap'
+import ContactButton from '@/components/ContactButton.vue'
 
 const props = defineProps({ orderId: { type: String, default: '' } })
 const route = useRoute()
@@ -29,7 +30,8 @@ const error = ref('')
 const busy = ref(false)
 const simMethod = ref(SIM_METHODS[0].key)
 const snapError = ref('')
-const embedReady = ref(false)
+const popupOpen = ref(false)
+const popupLoading = ref(false)
 const confirming = ref(false)
 const copied = ref('')
 const now = ref(Date.now())
@@ -52,8 +54,8 @@ const groupedVa = computed(() => (tx.value?.va_number ?? '').replace(/(.{4})/g, 
 const bankName = computed(() => BANKS[tx.value?.bank] ?? '')
 const snapOrder = computed(() => tx.value?.status === 'pending' && !tx.value.va_number)
 const snapReady = computed(() => overview.value?.provider === 'midtrans' && !!overview.value.snap_client_key && !!overview.value.snap_script_url)
-const usesEmbed = computed(() => snapOrder.value && tx.value.provider === 'midtrans' && snapReady.value)
-let embeddedToken = ''
+const usesSnap = computed(() => snapOrder.value && tx.value.provider === 'midtrans' && snapReady.value)
+let openedToken = ''
 
 const planInfo = computed(() => PLAN_DETAILS.find((p) => p.key === (tx.value?.plan ?? request?.plan)))
 const benefits = computed(() => {
@@ -99,32 +101,43 @@ async function load() {
   } finally {
     loading.value = false
   }
-  if (usesEmbed.value) {
+  if (usesSnap.value) {
     await nextTick()
-    mountEmbed()
+    openPopup()
   }
   if (!props.orderId && request && overview.value && overview.value.provider !== 'unavailable' && !tx.value) await create()
 }
 
-async function mountEmbed() {
-  if (!usesEmbed.value || embeddedToken === tx.value.snap_token) return
+async function openPopup(force = false) {
+  if (!usesSnap.value || (!force && openedToken === tx.value.snap_token)) return
   snapError.value = ''
-  embedReady.value = false
-  embeddedToken = tx.value.snap_token
+  popupLoading.value = true
+  openedToken = tx.value.snap_token
   try {
     const snap = await loadSnap(overview.value.snap_script_url, overview.value.snap_client_key)
-    await nextTick()
-    snap.embed(tx.value.snap_token, {
-      embedId: 'snap-embed',
-      onSuccess: () => poll(),
-      onPending: () => poll(),
-      onError: () => (snapError.value = 'Pembayaran tidak dapat diproses. Coba lagi atau pilih metode lain.'),
-      onClose: () => {},
+    snap.pay(tx.value.snap_token, {
+      onSuccess: () => {
+        popupOpen.value = false
+        poll()
+      },
+      onPending: () => {
+        popupOpen.value = false
+        poll()
+      },
+      onError: () => {
+        popupOpen.value = false
+        snapError.value = 'Pembayaran tidak dapat diproses. Coba lagi atau pilih metode lain.'
+      },
+      onClose: () => {
+        popupOpen.value = false
+      },
     })
-    embedReady.value = true
+    popupOpen.value = true
   } catch {
-    embeddedToken = ''
+    openedToken = ''
     snapError.value = 'Metode pembayaran gagal dimuat. Periksa koneksi lalu coba lagi.'
+  } finally {
+    popupLoading.value = false
   }
 }
 
@@ -314,15 +327,23 @@ onBeforeUnmount(stopTimers)
               </button>
             </div>
 
-            <div v-else-if="usesEmbed">
-              <div v-if="!embedReady && !snapError" data-test="embed-placeholder" class="grid min-h-64 place-items-center gap-2 text-sm text-muted">
-                <Icon icon="lucide:loader-circle" class="size-6 animate-spin text-navy" />
-                Memuat metode pembayaran…
+            <div v-else-if="usesSnap" data-test="snap-panel" class="space-y-3">
+              <div v-if="popupLoading" data-test="popup-preparing" class="flex items-center gap-2 rounded-xl bg-paper px-4 py-4 text-sm text-muted">
+                <Icon icon="lucide:loader-circle" class="size-4 animate-spin text-navy" />
+                Menyiapkan jendela pembayaran…
               </div>
-              <div id="snap-embed" class="min-h-48" />
-              <div v-if="snapError" class="space-y-2 pt-2">
+              <div v-else-if="snapError" class="space-y-2">
                 <p role="alert" class="rounded-lg bg-danger/10 px-3 py-2.5 text-sm text-danger">{{ snapError }}</p>
-                <button type="button" class="btn btn-quiet btn-sm" @click="mountEmbed">Coba lagi</button>
+                <button type="button" class="btn btn-quiet btn-sm" @click="openPopup(true)">Coba lagi</button>
+              </div>
+              <div v-else class="space-y-3 rounded-xl bg-paper px-4 py-4">
+                <p data-test="popup-state" class="text-sm text-muted">
+                  {{ popupOpen ? 'Jendela pembayaran Midtrans terbuka. Pilih metode dan selesaikan pembayaranmu di sana.' : 'Jendela pembayaran tertutup. Tekan tombol di bawah untuk memilih metode pembayaran.' }}
+                </p>
+                <button type="button" class="btn btn-primary" @click="openPopup(true)">
+                  <Icon icon="lucide:credit-card" class="size-4.5" />
+                  Buka pembayaran
+                </button>
               </div>
             </div>
 
@@ -490,6 +511,7 @@ onBeforeUnmount(stopTimers)
           <RouterLink :to="{ name: 'profile', hash: '#riwayat' }" class="font-semibold text-navy underline">Riwayat</RouterLink>
           lalu tekan Periksa status, atau hubungi admin dengan nomor pesananmu.
         </p>
+        <ContactButton :topic="`kendala pembayaran${tx?.order_id ? ' pesanan ' + tx.order_id : ''}`" label="Hubungi admin via WhatsApp" />
       </section>
       </div>
     </div>

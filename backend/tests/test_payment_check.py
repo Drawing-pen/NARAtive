@@ -258,14 +258,15 @@ class TestAdminInspect:
         assert data["gateway"]["checked"] is False and gateway.asked == []
         assert data["message"] == "Pesanan ini berasal dari mode simulasi; tidak ada data di Midtrans."
 
-    def test_nothing_identifies_the_buyer(self, client, db, auth, admin, user, gateway):
+    def test_the_buyer_is_named_as_evidence_but_the_account_number_and_internal_ids_are_not_shown(self, client, db, auth, admin, user, gateway):
         user.name = "Nama Rahasia Banget"
         db.commit()
         tx = old_tx(db, user, 1, status="expired")
-        raw = json.dumps(self.inspect(client, auth, admin, tx))
-        for secret in (user.email, "Nama Rahasia", tx.va_number):
-            assert secret not in raw
-        for key in ('"email"', '"name"', '"user_id"', '"va_number"', '"id"', '"bank"'):
+        data = self.inspect(client, auth, admin, tx)
+        assert data["buyer_name"] == "Nama Rahasia Banget" and data["buyer_email"] == user.email
+        raw = json.dumps(data)
+        assert tx.va_number not in raw
+        for key in ('"user_id"', '"va_number"', '"bank"', '"actor_id"'):
             assert key not in raw
 
 
@@ -329,7 +330,8 @@ class TestAdminSync:
         data = self.sync(client, auth, admin, tx).json()
         assert data["applied"] is False and stored(db, tx).status == "pending" and gateway.asked == []
 
-    def test_the_reply_has_no_buyer_data(self, client, db, auth, admin, user, gateway):
+    def test_the_reply_names_the_buyer_but_never_the_account_number(self, client, db, auth, admin, user, gateway):
         tx = make_tx(db, user, provider="midtrans")
-        raw = self.sync(client, auth, admin, tx).text
-        assert user.email not in raw and user.name not in raw and tx.va_number not in raw
+        data = self.sync(client, auth, admin, tx).json()
+        assert data["buyer_email"] == user.email and data["buyer_name"] == user.name
+        assert tx.va_number not in json.dumps(data)

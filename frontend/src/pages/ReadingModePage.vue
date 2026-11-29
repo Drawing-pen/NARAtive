@@ -5,7 +5,7 @@ import { DIMENSIONS, STANDARD_SAFE_MODE } from '@/lib/content'
 import NotNovelNotice from '@/components/NotNovelNotice.vue'
 import ReadingBlock from '@/components/ReadingBlock.vue'
 
-const props = defineProps({ id: { type: String, required: true } })
+const props = defineProps({ id: { type: String, default: '' }, series: { type: String, default: '' } })
 
 const SETTINGS_KEY = 'narative_reader'
 const FONT_SIZES = ['text-[15px]', 'text-base', 'text-[17px]', 'text-lg', 'text-xl']
@@ -20,6 +20,11 @@ function loadSettings() {
 const saved = loadSettings()
 
 const doc = ref(null)
+const parts = ref([])
+const seriesName = ref('')
+const partIdx = computed(() => chapter.value?.part ?? 0)
+const currentPart = computed(() => parts.value[partIdx.value])
+const docId = computed(() => (props.series ? String(currentPart.value?.id ?? '') : props.id))
 const chapters = ref([])
 const paragraphs = ref([])
 const loading = ref(true)
@@ -76,25 +81,52 @@ function onScroll() {
   progress.value = max > 0 ? Math.min(100, (window.scrollY / max) * 100) : 0
 }
 
+const PART_STEP = 1000000
+
+async function loadSingle(id) {
+  const [d, c, p] = await Promise.all([api.get(`/documents/${id}`), api.get(`/documents/${id}/chapters`), api.get(`/documents/${id}/paragraphs`)])
+  doc.value = d.data
+  chapters.value = c.data
+  paragraphs.value = p.data
+  revealed.clear()
+  chapterNo.value = 1
+}
+
+async function loadSeries() {
+  const whole = (await api.get(`/collections/${props.series}/whole`)).data
+  seriesName.value = whole.name
+  parts.value = whole.parts
+  const loaded = await Promise.all(
+    whole.parts.map((part) => Promise.all([api.get(`/documents/${part.id}/chapters`), api.get(`/documents/${part.id}/paragraphs`)])),
+  )
+  const allChapters = []
+  const allParagraphs = []
+  loaded.forEach(([c, p], index) => {
+    const offset = allChapters.length
+    for (const item of c.data) allChapters.push({ number: item.number + offset, title: item.title, part: index })
+    for (const item of p.data) allParagraphs.push({ ...item, chapter_no: item.chapter_no + offset, idx: item.idx + index * PART_STEP })
+  })
+  doc.value = { title: whole.name, status: 'done' }
+  chapters.value = allChapters
+  paragraphs.value = allParagraphs
+  revealed.clear()
+  chapterNo.value = 1
+}
+
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [d, c, p] = await Promise.all([
-      api.get(`/documents/${props.id}`),
-      api.get(`/documents/${props.id}/chapters`),
-      api.get(`/documents/${props.id}/paragraphs`),
-    ])
-    doc.value = d.data
-    chapters.value = c.data
-    paragraphs.value = p.data
+    if (props.series) await loadSeries()
+    else await loadSingle(props.id)
     try {
       thresholds.value = (await api.get('/sensitivity')).data.thresholds
     } catch {
       /* profil gagal dimuat: tetap pakai Safe Mode standar */
     }
   } catch (e) {
-    error.value = e.response?.status === 404 ? 'Dokumen tidak ditemukan.' : errorMessage(e, 'Gagal memuat teks e-book.')
+    const notFound = props.series ? 'Seri tidak ditemukan.' : 'Dokumen tidak ditemukan.'
+    error.value = e.response?.status === 404 ? notFound : errorMessage(e, 'Gagal memuat teks e-book.')
   } finally {
     loading.value = false
   }
@@ -114,25 +146,26 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
     <header class="sticky top-0 z-30 border-b border-line bg-paper/90 backdrop-blur">
       <div class="container-page flex items-center gap-3 py-2.5">
         <div class="min-w-0 flex-1">
-          <p class="truncate font-display text-base font-semibold text-navy sm:text-lg">{{ doc?.title ?? 'Mode baca' }}</p>
+          <p class="truncate font-display text-base font-semibold text-navy sm:text-lg">{{ series ? seriesName : (doc?.title ?? 'Mode baca') }}</p>
+          <p v-if="series && doc && currentPart" data-test="part-label" class="truncate text-xs text-muted">Bagian {{ partIdx + 1 }} dari {{ parts.length }}: {{ currentPart.title }}</p>
           <p v-if="doc && doc.status === 'done'" class="eyebrow truncate !text-[10px]">
             {{ safeMode ? (hiddenCount ? `${hiddenCount} paragraf disamarkan di bab ini` : 'Safe Mode aktif · tidak ada paragraf disamarkan di bab ini') : 'Safe Mode nonaktif' }}
           </p>
         </div>
 
         <div class="flex items-center gap-1.5">
-          <div class="hidden items-center rounded-lg bg-sand sm:flex">
-            <button class="grid size-9 place-items-center rounded-l-lg text-navy transition hover:bg-line disabled:opacity-40" :disabled="fontStep === 0" aria-label="Perkecil huruf" @click="step(-1)">
+          <div class="hidden items-center rounded-lg sm:flex">
+            <button class="icon-btn" :disabled="fontStep === 0" aria-label="Perkecil huruf" @click="step(-1)">
               <Icon icon="lucide:a-arrow-down" class="size-5" />
             </button>
-            <button class="grid size-9 place-items-center rounded-r-lg text-navy transition hover:bg-line disabled:opacity-40" :disabled="fontStep === FONT_SIZES.length - 1" aria-label="Perbesar huruf" @click="step(1)">
+            <button class="icon-btn" :disabled="fontStep === FONT_SIZES.length - 1" aria-label="Perbesar huruf" @click="step(1)">
               <Icon icon="lucide:a-arrow-up" class="size-5" />
             </button>
           </div>
-          <button class="grid size-9 place-items-center rounded-lg bg-sand text-navy transition hover:bg-line" :aria-label="serif ? 'Ganti ke huruf tanpa serif' : 'Ganti ke huruf serif'" @click="serif = !serif; persist()">
+          <button class="icon-btn" :aria-label="serif ? 'Ganti ke huruf tanpa serif' : 'Ganti ke huruf serif'" @click="serif = !serif; persist()">
             <Icon :icon="serif ? 'lucide:type' : 'lucide:case-sensitive'" class="size-5" />
           </button>
-          <RouterLink :to="{ name: 'sensitivity', params: { id } }" class="btn btn-outline btn-sm hidden md:inline-flex" title="Atur ambang batas Safe Mode">
+          <RouterLink :to="{ name: 'sensitivity', params: { id: docId } }" class="btn btn-outline btn-sm hidden md:inline-flex" title="Atur ambang batas Safe Mode">
             <Icon icon="lucide:sliders-horizontal" class="size-4" />
             Sensitivitas
           </RouterLink>
@@ -158,20 +191,21 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
 
       <div v-else-if="error" class="card mx-auto grid max-w-md place-items-center gap-3 px-6 py-12 text-center">
         <Icon icon="lucide:circle-alert" class="size-10 text-danger" />
-        <p class="text-sm text-muted">{{ error }}</p>
+        <p class="text-sm text-muted" data-test="read-error">{{ error }}</p>
+        <RouterLink v-if="series" :to="{ name: 'whole', params: { id: series } }" class="btn btn-quiet btn-sm" data-test="back-whole">Kembali ke Buku Utuh</RouterLink>
         <button class="btn btn-primary btn-sm" @click="load">
           <Icon icon="lucide:refresh-cw" class="size-4" />
           Coba lagi
         </button>
       </div>
 
-      <NotNovelNotice v-else-if="doc && doc.status === 'not_novel'" :id="id" class="mx-auto max-w-md" />
+      <NotNovelNotice v-else-if="doc && doc.status === 'not_novel'" :id="docId" class="mx-auto max-w-md" />
 
       <div v-else-if="doc && doc.status !== 'done'" class="card mx-auto grid max-w-md place-items-center gap-3 px-6 py-12 text-center">
         <Icon icon="lucide:scan-search" class="size-10 text-lavender" />
         <p class="font-display text-lg text-navy">E-book ini belum selesai dianalisis</p>
         <p class="text-sm text-muted">Mode baca tersedia setelah analisis selesai.</p>
-        <RouterLink :to="{ name: 'document', params: { id } }" class="btn btn-accent btn-sm">Lihat status analisis</RouterLink>
+        <RouterLink :to="{ name: 'document', params: { id: docId } }" class="btn btn-accent btn-sm">Lihat status analisis</RouterLink>
       </div>
 
       <article v-else class="card mx-auto max-w-3xl px-6 py-10 sm:px-14 sm:py-14">
@@ -188,7 +222,12 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
               class="w-full appearance-none truncate rounded-lg border border-line bg-paper py-2 pr-9 pl-3 text-center font-sans text-sm font-semibold text-navy focus:border-lavender focus:outline-none"
               @change="goChapter(Number($event.target.value))"
             >
-              <option v-for="c in chapters" :key="c.number" :value="c.number">{{ c.title }}</option>
+              <template v-if="series">
+                <optgroup v-for="(part, index) in parts" :key="part.id" :label="`Bagian ${index + 1}: ${part.title}`">
+                  <option v-for="c in chapters.filter((x) => x.part === index)" :key="c.number" :value="c.number">{{ c.title }}</option>
+                </optgroup>
+              </template>
+              <option v-for="c in series ? [] : chapters" :key="c.number" :value="c.number">{{ c.title }}</option>
             </select>
             <Icon icon="lucide:chevrons-up-down" class="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted" />
           </label>
@@ -203,6 +242,10 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
             <span class="h-px w-10 bg-amber/60" />
             Bab {{ chapterNo }} dari {{ chapters.length }}
             <span class="h-px w-10 bg-amber/60" />
+          </p>
+          <p v-if="series && currentPart" data-test="part-marker" class="inline-flex items-center gap-1.5 rounded-full bg-sand px-3 py-1 font-sans text-xs font-semibold text-navy">
+            <Icon icon="lucide:book-copy" class="size-3.5" />
+            Bagian {{ partIdx + 1 }} dari {{ parts.length }} · {{ currentPart.title }}
           </p>
           <h1 class="text-3xl leading-tight font-semibold sm:text-4xl">{{ chapter?.title ?? doc.title }}</h1>
           <Icon icon="lucide:asterisk" class="mx-auto size-5 text-lavender" />
@@ -256,15 +299,15 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
         </div>
 
         <footer class="mt-12 flex items-center justify-between gap-3 border-t border-line pt-6">
-          <button class="btn btn-quiet btn-sm" :disabled="!hasPrev" @click="goChapter(chapterNo - 1)">
+          <button class="btn btn-quiet btn-sm" data-test="prev" :disabled="!hasPrev" @click="goChapter(chapterNo - 1)">
             <Icon icon="lucide:chevron-left" class="size-4" />
             Sebelumnya
           </button>
-          <RouterLink v-if="!hasNext" :to="{ name: 'document', params: { id } }" class="btn btn-accent btn-sm">
+          <RouterLink v-if="!hasNext" data-test="finish" :to="series ? { name: 'whole', params: { id: series } } : { name: 'document', params: { id } }" class="btn btn-accent btn-sm">
             <Icon icon="lucide:chart-no-axes-column" class="size-4" />
             Selesai, lihat hasil
           </RouterLink>
-          <button v-else class="btn btn-primary btn-sm" @click="goChapter(chapterNo + 1)">
+          <button v-else class="btn btn-primary btn-sm" data-test="next" @click="goChapter(chapterNo + 1)">
             Bab berikutnya
             <Icon icon="lucide:chevron-right" class="size-4" />
           </button>

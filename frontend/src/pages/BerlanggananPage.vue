@@ -100,15 +100,16 @@ onMounted(load)
 
     <section class="grid gap-6 lg:grid-cols-3" aria-label="Pilihan paket">
       <article
-        v-for="p in plans"
+        v-for="(p, i) in plans"
         :key="p.key"
-        class="card relative flex flex-col gap-6 p-7"
+        class="card lift reveal relative flex flex-col gap-6 p-7"
+        :style="{ '--i': i }"
         :class="p.popular ? 'border-amber ring-2 ring-amber/40' : ''"
       >
         <span v-if="p.popular" class="chip absolute -top-3 left-7 bg-amber text-navy">Paling lengkap</span>
         <div class="flex items-start justify-between gap-3">
           <div class="space-y-1">
-            <span class="grid size-12 place-items-center rounded-xl bg-navy text-amber"><Icon :icon="p.icon" class="size-6" /></span>
+            <span class="grid size-12 place-items-center text-navy"><Icon :icon="p.icon" class="size-6" /></span>
             <h2 class="pt-3 text-2xl font-semibold">{{ p.name }}</h2>
             <p class="text-sm text-muted">{{ p.tag }}</p>
           </div>
@@ -159,7 +160,7 @@ onMounted(load)
     <section class="grid gap-6 lg:grid-cols-2">
       <article id="pay-per-check" class="card space-y-4 p-7">
         <div class="flex items-center gap-3">
-          <span class="grid size-11 place-items-center rounded-xl bg-sand text-navy"><Icon icon="lucide:zap" class="size-6" /></span>
+          <span class="grid size-11 place-items-center text-navy"><Icon icon="lucide:zap" class="size-6" /></span>
           <h2 class="text-xl font-semibold">Analisis tambahan (pay-per-check)</h2>
         </div>
         <p class="text-sm text-muted">Kuota bulanan habis? Beli analisis tambahan tanpa perlu menaikkan tingkatan akun, khusus untuk pengguna Standard dan Middle. Analisis tambahan tidak hangus saat bulan berganti.</p>
@@ -192,7 +193,7 @@ onMounted(load)
 
       <article class="card flex flex-wrap items-center justify-between gap-4 p-7">
         <div class="flex items-center gap-3">
-          <span class="grid size-11 place-items-center rounded-xl bg-sand text-navy"><Icon icon="lucide:receipt" class="size-6" /></span>
+          <span class="grid size-11 place-items-center text-navy"><Icon icon="lucide:receipt" class="size-6" /></span>
           <div>
             <h2 class="text-xl font-semibold">Riwayat pembayaran</h2>
             <p class="text-sm text-muted">Lihat semua transaksi dan lanjutkan pembayaran di halaman profilmu.</p>

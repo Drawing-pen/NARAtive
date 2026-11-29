@@ -10,7 +10,7 @@ from app.ml.analyzer import summarize
 from app.core.security import has_tier
 from app.db.models import Document, User
 from app.services import heaviness
-from app.services import character_ai, characters, llm_analyzer
+from app.services import character_ai, characters, llm_analyzer, summarizer
 from app.services.llm_analyzer import AnalysisError
 from app.services.summarizer import SummaryError, configured
 
@@ -58,6 +58,8 @@ def process(doc_id: int) -> None:
         owner = db.get(User, doc.user_id)
         if owner is not None and has_tier(owner, "middle") and character_ai.available():
             characters.run(doc_id)
+        if owner is not None and has_tier(owner, "middle") and configured():
+            _start_summary(db, doc_id)
     except Exception as e:
         log.exception("Analisis dokumen %s gagal", doc_id)
         db.rollback()
@@ -69,6 +71,19 @@ def process(doc_id: int) -> None:
             db.commit()
     finally:
         db.close()
+
+
+def _start_summary(db, doc_id: int) -> None:
+    try:
+        doc = db.get(Document, doc_id)
+        if doc is None or doc.summary_status == "running":
+            return
+        doc.summary_status, doc.summary = "running", None
+        db.commit()
+        summarizer.start(doc_id)
+    except Exception:
+        log.exception("Rangkuman otomatis dokumen %s tidak bisa dimulai", doc_id)
+        db.rollback()
 
 
 def _loop() -> None:

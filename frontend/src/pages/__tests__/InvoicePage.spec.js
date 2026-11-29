@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const get = vi.fn()
+const post = vi.fn()
 
 vi.mock('@/lib/api', () => ({
-  default: { get: (...args) => get(...args) },
+  default: { get: (...args) => get(...args), post: (...args) => post(...args) },
   errorMessage: (e, fallback) => e?.response?.data?.detail ?? fallback,
 }))
 
@@ -42,6 +43,7 @@ const button = (w, text) => w.findAll('button').find((b) => b.text().includes(te
 
 beforeEach(() => {
   get.mockReset()
+  post.mockReset()
   outcome = { invoice: INVOICE(), pdf: null }
   URL.createObjectURL = vi.fn(() => 'blob:invoice')
   URL.revokeObjectURL = vi.fn()
@@ -181,5 +183,69 @@ describe('tombol dan tautan', () => {
   it('tidak menyebut OCR, scan, atau gambar', async () => {
     const text = (await open()).text().toLowerCase()
     for (const word of ['ocr', 'scan', 'gambar']) expect(text).not.toContain(word)
+  })
+})
+
+describe('kirim invoice ke email', () => {
+  const failure2 = (status, detail) => Object.assign(new Error('x'), { response: { status, data: { detail } } })
+
+  it('menampilkan tombol Kirim ke email di samping Unduh PDF', async () => {
+    const w = await open()
+    expect(w.find('[data-test="email-invoice"]').text()).toBe('Kirim ke email')
+    expect(button(w, 'Unduh PDF')).toBeTruthy()
+  })
+
+  it('menekannya mengirim permintaan dan menampilkan alamat yang disamarkan', async () => {
+    post.mockResolvedValue({ data: { sent_to: 'r***@example.com' } })
+    const w = await open()
+    await w.find('[data-test="email-invoice"]').trigger('click')
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith('/billing/transactions/NAR-1-aaaa/invoice/email')
+    expect(w.find('[data-test="email-note"]').text()).toBe('Invoice dikirim ke r***@example.com.')
+  })
+
+  it('tombol terkunci selama permintaan berjalan', async () => {
+    let finish
+    post.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const w = await open()
+    await w.find('[data-test="email-invoice"]').trigger('click')
+    expect(w.find('[data-test="email-invoice"]').attributes('disabled')).toBeDefined()
+    finish({ data: { sent_to: 'r***@example.com' } })
+    await flushPromises()
+    expect(w.find('[data-test="email-invoice"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('pembatasan dari server ditampilkan apa adanya', async () => {
+    post.mockRejectedValue(failure2(429, 'Invoice baru saja dikirim. Coba lagi sebentar lagi.'))
+    const w = await open()
+    await w.find('[data-test="email-invoice"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="email-error"]').text()).toBe('Invoice baru saja dikirim. Coba lagi sebentar lagi.')
+    expect(w.find('[data-test="email-note"]').exists()).toBe(false)
+  })
+
+  it('galat tanpa pesan memakai pesan umum', async () => {
+    post.mockRejectedValue(new Error('mati'))
+    const w = await open()
+    await w.find('[data-test="email-invoice"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="email-error"]').text()).toBe('Gagal mengirim invoice ke email. Coba lagi.')
+  })
+
+  it('permintaan berikutnya menghapus hasil sebelumnya', async () => {
+    post.mockResolvedValueOnce({ data: { sent_to: 'r***@example.com' } }).mockRejectedValueOnce(failure2(429, 'Tunggu.'))
+    const w = await open()
+    await w.find('[data-test="email-invoice"]').trigger('click')
+    await flushPromises()
+    await w.find('[data-test="email-invoice"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="email-note"]').exists()).toBe(false)
+    expect(w.find('[data-test="email-error"]').text()).toBe('Tunggu.')
+  })
+
+  it('tidak muncul bila invoice belum bisa ditampilkan', async () => {
+    outcome = { invoice: failure2(409, 'Invoice hanya tersedia untuk pembayaran yang berhasil.'), pdf: null }
+    const w = await open()
+    expect(w.find('[data-test="email-invoice"]').exists()).toBe(false)
   })
 })

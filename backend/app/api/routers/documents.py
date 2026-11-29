@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 import uuid
 
@@ -15,13 +16,14 @@ from app.services.export import build_pdf
 from app.services.jobs import enqueue
 from app.services.llm_analyzer import available as analysis_ready
 from app.db.models import Chapter, Character, CharacterRelation, Document, Paragraph, User
+from app.extraction import ocr
 from app.extraction.epub_utils import EpubError
 from app.extraction.reader import read_document
-from app.services import billing, doc_type, images, rating as rating_service, reader_jobs
+from app.services import billing, deletions, doc_type, images, language, rating as rating_service, reader_jobs
 from app.services import characters as character_service
 from app.services import collections as collection_service
 from app.services import summarizer
-from app.api.schemas import ChapterOut, CharactersOut, DocumentOut, DocumentRename, ParagraphOut, RatingOut, RelationOut, SummaryOut
+from app.api.schemas import ChapterOut, CharactersOut, DocumentOut, DocumentRename, ParagraphOut, RatingOut, RelationOut, SummaryOut, UploadCheckOut
 from app.core.security import ensure_tier, get_current_user, require_tier
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -41,8 +43,11 @@ def _start_pdf(db: Session, user: User, filename: str, data: bytes) -> Document:
             if pdf.needs_pass or pdf.page_count == 0:
                 raise ValueError("PDF terkunci atau kosong")
             page_count = pdf.page_count
+            special = ocr.count_pages_needing_ocr(pdf) if settings.ocr_enabled and settings.ocr_max_pages > 0 else 0
     except Exception:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, reader_jobs.UNREADABLE)
+    if settings.ocr_enabled and 0 < settings.ocr_max_pages < special:
+        raise _ocr_over_limit(special)
     billing.ensure_can_upload(db, user, page_count)
     doc = Document(
         user_id=user.id,
@@ -66,6 +71,62 @@ def _start_pdf(db: Session, user: User, filename: str, data: bytes) -> Document:
     return doc
 
 
+def _accepted_upload(file: UploadFile) -> tuple[str, bytes]:
+    ext = os.path.splitext((file.filename or "").lower())[1]
+    allowed = {
+        ".pdf": ("application/pdf", "application/octet-stream"),
+        ".epub": ("application/epub+zip", "application/octet-stream", "application/zip"),
+    }
+    if ext not in allowed or file.content_type not in allowed[ext]:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Format file tidak didukung. Unggah file berformat PDF atau EPUB.")
+    data = file.file.read()
+    if len(data) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Berkas terlalu besar: maksimal {settings.max_upload_mb} MB.")
+    return ext, data
+
+
+def _ocr_over_limit(special: int) -> HTTPException:
+    return HTTPException(
+        status.HTTP_400_BAD_REQUEST,
+        f"Berkas ini punya {special} halaman yang harus dibaca khusus, melebihi batas {settings.ocr_max_pages} halaman per berkas. "
+        "Pecah menjadi beberapa berkas yang lebih pendek lalu kelompokkan sebagai seri.",
+    )
+
+
+@router.post("/check", response_model=UploadCheckOut)
+def check_upload(file: UploadFile = File(...), user: User = Depends(get_current_user)):
+    ext, data = _accepted_upload(file)
+    if ext != ".pdf":
+        return UploadCheckOut(kind="epub", page_count=0, ocr_pages=0, estimated_minutes=0, level="ok", message="")
+    try:
+        with pymupdf.open(stream=data, filetype="pdf") as pdf:
+            if pdf.needs_pass or pdf.page_count == 0:
+                raise ValueError("PDF terkunci atau kosong")
+            page_count = pdf.page_count
+            special = ocr.count_pages_needing_ocr(pdf) if settings.ocr_enabled else 0
+    except Exception:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, reader_jobs.UNREADABLE)
+    if settings.ocr_enabled and 0 < settings.ocr_max_pages < special:
+        raise _ocr_over_limit(special)
+    minutes = max(1, math.ceil(special * settings.ocr_seconds_per_page / 60)) if special else 0
+    if special >= settings.ocr_split_pages:
+        level = "split"
+        message = (
+            f"Naskah ini punya {special} halaman yang harus dibaca khusus oleh sistem, sekitar {minutes} menit, dan hasil bacaannya bisa kurang akurat. "
+            f"Disarankan memecahnya menjadi beberapa berkas di bawah {settings.ocr_split_pages} halaman lalu mengelompokkannya sebagai seri "
+            "(fitur Buku Utuh di paket High menyatukan hasilnya)."
+        )
+    elif special >= settings.ocr_confirm_pages:
+        level = "confirm"
+        message = (
+            f"Naskah ini punya {special} halaman yang harus dibaca khusus oleh sistem, sekitar {minutes} menit. "
+            "Pembacaan berjalan di server dan membuat analisis lebih lama. Lanjutkan?"
+        )
+    else:
+        level, message = "ok", ""
+    return UploadCheckOut(kind="pdf", page_count=page_count, ocr_pages=special, estimated_minutes=minutes, level=level, message=message)
+
+
 @router.post("", response_model=DocumentOut, status_code=status.HTTP_201_CREATED)
 def upload_document(
     file: UploadFile = File(...),
@@ -75,17 +136,7 @@ def upload_document(
     if not analysis_ready():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Layanan AI belum dikonfigurasi di server. Hubungi pengelola sistem.")
 
-    ext = os.path.splitext((file.filename or "").lower())[1]
-    allowed = {
-        ".pdf": ("application/pdf", "application/octet-stream"),
-        ".epub": ("application/epub+zip", "application/octet-stream", "application/zip"),
-    }
-    if ext not in allowed or file.content_type not in allowed[ext]:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Format file tidak didukung. Unggah file berformat PDF atau EPUB.")
-
-    data = file.file.read()
-    if len(data) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Berkas terlalu besar: maksimal {settings.max_upload_mb} MB.")
+    ext, data = _accepted_upload(file)
     if ext == ".pdf":
         return _start_pdf(db, user, file.filename, data)
 
@@ -99,7 +150,7 @@ def upload_document(
         if not paragraphs:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "File tidak berisi teks yang dapat dianalisis.")
         billing.ensure_can_upload(db, user, page_count)
-        novel = doc_type.classify([b.text for _, b in paragraphs]) == "novel"
+        novel = doc_type.classify([b.text for _, b in paragraphs], timeout=settings.document_type_timeout) == "novel"
 
         doc = Document(
             user_id=user.id,
@@ -110,13 +161,14 @@ def upload_document(
             status="queued" if novel else "not_novel",
         )
         if novel:
+            doc.language = language.detect([b.text for _, b in paragraphs])
             doc.chapters = [Chapter(number=i + 1, title=t[:255]) for i, t in enumerate(chapter_titles)]
             doc.paragraphs = [
                 Paragraph(idx=i, chapter_no=n, text=b.text, markdown=b.markdown, kind=b.kind) for i, (n, b) in enumerate(paragraphs)
             ]
         db.add(doc)
         if novel:
-            billing.consume_analysis(db, user)    # satu transaksi dengan penyimpanan dokumen
+            doc.quota_source = billing.consume_analysis(db, user)
         db.commit()
     except HTTPException:
         raise
@@ -149,6 +201,9 @@ def list_documents(user: User = Depends(get_current_user), db: Session = Depends
 def delete_document(doc_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     doc = _own_document(db, user, doc_id)
     pictures = [doc.cover_path, *(c.photo_path for c in doc.characters)]
+    deletions.log(db, "document", user.id, doc.id, f"halaman={doc.page_count}; status={doc.status}; rating={doc.rating or '-'}")
+    if doc.status in ("queued", "analyzing") and doc.quota_source:
+        billing.refund_analysis(db, user, doc.quota_source)
     db.delete(doc)
     db.flush()
     collection_service.prune_empty(db, user.id)

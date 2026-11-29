@@ -37,3 +37,9 @@ __screenshots__/
 
 # Vite
 *.timestamp-*-*.mjs
+
+# Playwright
+e2e/.data
+e2e/laporan
+e2e/hasil.json
+test-results

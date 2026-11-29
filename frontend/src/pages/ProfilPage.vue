@@ -3,9 +3,13 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api, { errorMessage } from '@/lib/api'
 import { auth, changePassword, deleteAccount, refreshUser, renameAccount } from '@/lib/auth'
-import { TX_STATUS, formatDate, rupiah, txItem } from '@/lib/content'
+import { TIERS, TX_STATUS, formatDate, formatDateTime, rupiah, txItem } from '@/lib/content'
+import FieldError from '@/components/FieldError.vue'
+import PasswordField from '@/components/PasswordField.vue'
 import TierChip from '@/components/TierChip.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
+import { summarize } from '@/lib/quota'
+import { describedBy, useFieldErrors } from '@/lib/validation'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,6 +21,7 @@ const error = ref('')
 
 const paid = computed(() => overview.value?.paid_tier ?? 'free')
 const usage = computed(() => overview.value?.usage)
+const quota = computed(() => summarize(usage.value))
 const quotaPct = computed(() => (usage.value?.monthly_limit ? Math.min(100, (usage.value.used / usage.value.monthly_limit) * 100) : 0))
 const pendingCount = computed(() => transactions.value.filter((t) => t.status === 'pending').length)
 const checking = ref('')
@@ -97,19 +102,19 @@ const again = ref('')
 const passwordBusy = ref(false)
 const passwordError = ref('')
 const passwordDone = ref(false)
+const { errors: passwordErrors, set: setPasswordErrors, clear: clearPasswordError } = useFieldErrors(['sandi-lama', 'sandi-baru', 'sandi-ulang'])
 
 async function savePassword() {
   passwordDone.value = false
-  if (next.value.length < 8) {
-    passwordError.value = 'Kata sandi baru minimal 8 karakter.'
-    return
-  }
-  if (next.value !== again.value) {
-    passwordError.value = 'Konfirmasi kata sandi baru tidak sama.'
-    return
-  }
-  passwordBusy.value = true
   passwordError.value = ''
+  const found = {}
+  if (!current.value) found['sandi-lama'] = 'Kata sandi saat ini wajib diisi.'
+  if (!next.value) found['sandi-baru'] = 'Kata sandi baru wajib diisi.'
+  else if (next.value.length < 8) found['sandi-baru'] = 'Kata sandi baru minimal 8 karakter.'
+  if (!again.value) found['sandi-ulang'] = 'Ulangi kata sandi baru.'
+  else if (next.value !== again.value) found['sandi-ulang'] = 'Konfirmasi kata sandi baru tidak sama.'
+  if (!setPasswordErrors(found)) return
+  passwordBusy.value = true
   try {
     await changePassword(current.value, next.value)
     current.value = next.value = again.value = ''
@@ -125,10 +130,19 @@ const confirmingDelete = ref(false)
 const deletePassword = ref('')
 const deleteBusy = ref(false)
 const deleteError = ref('')
+const { errors: deleteErrors, set: setDeleteErrors, clear: clearDeleteError } = useFieldErrors(['paham-hangus', 'sandi-hapus'])
+const understand = ref(false)
+const planActive = computed(() => (overview.value?.paid_tier ?? 'free') !== 'free' && Boolean(overview.value?.tier_expires_at))
+const planLabel = computed(() => TIERS[overview.value?.paid_tier]?.label ?? '')
+const planUntil = computed(() => (overview.value?.tier_expires_at ? formatDate(overview.value.tier_expires_at) : ''))
 
 async function removeAccount() {
-  deleteBusy.value = true
   deleteError.value = ''
+  const found = {}
+  if (planActive.value && !understand.value) found['paham-hangus'] = 'Centang dulu bahwa kamu paham paketmu hangus.'
+  if (!deletePassword.value) found['sandi-hapus'] = 'Masukkan kata sandimu untuk menghapus akun.'
+  if (!setDeleteErrors(found)) return
+  deleteBusy.value = true
   try {
     await deleteAccount(deletePassword.value)
     router.replace({ name: 'home' })
@@ -180,7 +194,7 @@ onMounted(async () => {
               </dd>
               <dd v-else class="space-y-2">
                 <form class="flex flex-wrap gap-2" @submit.prevent="saveName">
-                  <input v-model="nameDraft" class="input min-w-0 flex-1" type="text" maxlength="100" aria-label="Nama" autocomplete="name" />
+                  <input v-model="nameDraft" class="input min-w-0 flex-1" type="text" maxlength="50" aria-label="Nama" autocomplete="name" />
                   <button type="submit" class="btn btn-primary btn-sm" :disabled="nameBusy">Simpan</button>
                   <button type="button" class="btn btn-quiet btn-sm" :disabled="nameBusy" @click="editingName = false">Batal</button>
                 </form>
@@ -210,21 +224,21 @@ onMounted(async () => {
           <h2 class="text-xl font-semibold">Pemakaian</h2>
           <div class="space-y-2">
             <div class="flex items-baseline justify-between gap-3">
-              <p class="eyebrow">Analisis bulan ini</p>
-              <p class="text-sm font-semibold text-navy tabular-nums">
-                {{ usage.used }}<template v-if="usage.monthly_limit !== null"> / {{ usage.monthly_limit }}</template><template v-else> (tanpa batas)</template>
+              <p class="eyebrow">Sisa analisis bulan ini</p>
+              <p class="text-sm font-semibold tabular-nums" :class="quota.state === 'out' ? 'text-danger' : 'text-navy'" data-test="remaining-total">
+                <template v-if="quota.unlimited">Tanpa batas</template><template v-else>{{ quota.total }}</template>
               </p>
             </div>
-            <div v-if="usage.monthly_limit !== null" class="h-2 overflow-hidden rounded-full bg-sand" role="progressbar" :aria-valuenow="usage.used" aria-valuemin="0" :aria-valuemax="usage.monthly_limit">
-              <div class="h-full rounded-full bg-navy" :style="{ width: `${quotaPct}%` }" />
+            <div v-if="!quota.unlimited" class="h-2 overflow-hidden rounded-full bg-sand" role="progressbar" :aria-valuenow="usage.used" aria-valuemin="0" :aria-valuemax="usage.monthly_limit">
+              <div class="h-full rounded-full" :class="quota.state === 'out' ? 'bg-danger' : 'bg-navy'" :style="{ width: `${quotaPct}%` }" />
             </div>
-            <p v-if="usage.monthly_limit !== null" class="text-xs text-muted">Direset {{ formatDate(usage.resets_at) }}</p>
+            <p v-if="!quota.unlimited" class="text-xs text-muted" data-test="remaining-breakdown">
+              {{ quota.monthlyRemaining }} dari paket<template v-if="quota.extra > 0"> + <span data-test="extra">{{ quota.extra }}</span> analisis tambahan</template>
+              · terpakai {{ usage.used }} dari {{ usage.monthly_limit }} · direset {{ formatDate(usage.resets_at) }}
+            </p>
+            <p v-else class="text-xs text-muted">{{ usage.used }} analisis terpakai bulan ini (tanpa batas)</p>
           </div>
           <dl class="grid grid-cols-2 gap-4 text-sm">
-            <div class="space-y-1">
-              <dt class="eyebrow">Analisis tambahan</dt>
-              <dd class="text-base font-semibold text-navy tabular-nums" data-test="extra">{{ usage.extra_checks }}</dd>
-            </div>
             <div class="space-y-1">
               <dt class="eyebrow">E-book aktif</dt>
               <dd class="text-base font-semibold text-navy tabular-nums" data-test="books">{{ usage.active_books }}<template v-if="usage.max_active !== null"> / {{ usage.max_active }}</template></dd>
@@ -240,7 +254,7 @@ onMounted(async () => {
       <article id="riwayat" class="card space-y-4 p-7">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-3">
-            <span class="grid size-11 place-items-center rounded-xl bg-sand text-navy"><Icon icon="lucide:receipt" class="size-6" /></span>
+            <span class="grid size-11 place-items-center text-navy"><Icon icon="lucide:receipt" class="size-6" /></span>
             <h2 class="text-xl font-semibold">Riwayat pembayaran</h2>
           </div>
           <span v-if="pendingCount" class="chip bg-amber/35 text-navy">{{ pendingCount }} menunggu</span>
@@ -255,6 +269,8 @@ onMounted(async () => {
             <div class="min-w-0 flex-1">
               <p class="truncate text-sm font-semibold text-navy">{{ txItem(t) }}</p>
               <p class="text-xs text-muted">{{ formatDate(t.created_at) }} · {{ t.order_id }}</p>
+              <p v-if="t.status === 'pending' && t.expires_at" data-test="pay-before" class="text-xs font-semibold text-navy">Bayar sebelum {{ formatDateTime(t.expires_at) }}</p>
+              <p v-else-if="t.status === 'expired'" data-test="expired-note" class="text-xs text-muted">Batas waktu bayar terlewati. Buat pesanan baru bila masih ingin membeli.</p>
             </div>
             <span class="text-sm font-semibold text-navy tabular-nums">{{ rupiah(t.amount) }}</span>
             <span class="chip" :class="TX_STATUS[t.status].cls"><Icon :icon="TX_STATUS[t.status].icon" class="size-3" />{{ TX_STATUS[t.status].label }}</span>
@@ -275,21 +291,12 @@ onMounted(async () => {
       <section class="grid gap-6 lg:grid-cols-2" aria-label="Keamanan">
         <form class="card space-y-4 p-7" novalidate @submit.prevent="savePassword">
           <h2 class="text-xl font-semibold">Ganti kata sandi</h2>
-          <div class="space-y-1.5">
-            <label for="sandi-lama" class="text-sm font-semibold text-navy">Kata sandi saat ini</label>
-            <input id="sandi-lama" v-model="current" class="input" type="password" autocomplete="current-password" maxlength="72" />
-          </div>
-          <div class="space-y-1.5">
-            <label for="sandi-baru" class="text-sm font-semibold text-navy">Kata sandi baru</label>
-            <input id="sandi-baru" v-model="next" class="input" type="password" autocomplete="new-password" maxlength="72" />
-          </div>
-          <div class="space-y-1.5">
-            <label for="sandi-ulang" class="text-sm font-semibold text-navy">Ulangi kata sandi baru</label>
-            <input id="sandi-ulang" v-model="again" class="input" type="password" autocomplete="new-password" maxlength="72" />
-          </div>
+          <PasswordField id="sandi-lama" v-model="current" label="Kata sandi saat ini" autocomplete="current-password" :error="passwordErrors['sandi-lama']" @edit="clearPasswordError('sandi-lama')" />
+          <PasswordField id="sandi-baru" v-model="next" label="Kata sandi baru" autocomplete="new-password" placeholder="Minimal 8 karakter" :error="passwordErrors['sandi-baru']" @edit="clearPasswordError('sandi-baru')" />
+          <PasswordField id="sandi-ulang" v-model="again" label="Ulangi kata sandi baru" autocomplete="new-password" :error="passwordErrors['sandi-ulang']" @edit="clearPasswordError('sandi-ulang')" />
           <p v-if="passwordError" role="alert" class="rounded-lg bg-danger/10 px-3 py-2.5 text-sm text-danger">{{ passwordError }}</p>
           <p v-if="passwordDone" role="status" class="rounded-lg bg-lavender/20 px-3 py-2.5 text-sm text-navy">Kata sandi berhasil diganti.</p>
-          <button type="submit" class="btn btn-primary" :disabled="passwordBusy || !current || !next || !again">
+          <button type="submit" class="btn btn-primary" :disabled="passwordBusy">
             <Icon v-if="passwordBusy" icon="lucide:loader-circle" class="size-4 animate-spin" />
             Simpan kata sandi
           </button>
@@ -306,14 +313,20 @@ onMounted(async () => {
             Hapus akun saya
           </button>
           <form v-else class="space-y-3" @submit.prevent="removeAccount">
-            <div class="space-y-1.5">
-              <label for="sandi-hapus" class="text-sm font-semibold text-navy">Masukkan kata sandi untuk konfirmasi</label>
-              <input id="sandi-hapus" v-model="deletePassword" class="input" type="password" autocomplete="current-password" maxlength="72" />
+            <div v-if="planActive" data-test="plan-warning" class="space-y-2 rounded-xl border border-amber bg-amber/15 p-4 text-sm text-navy" role="alert">
+              <p class="flex items-start gap-2 font-semibold"><Icon icon="lucide:triangle-alert" class="mt-0.5 size-4 shrink-0" />Paketmu masih aktif</p>
+              <p>Paket {{ planLabel }} aktif sampai {{ planUntil }} dan akan hangus tanpa pengembalian dana bila akunmu dihapus.</p>
+              <label class="flex cursor-pointer items-start gap-2">
+                <input id="paham-hangus" v-model="understand" type="checkbox" data-test="understand" class="mt-0.5 size-4 accent-navy" :aria-invalid="Boolean(deleteErrors['paham-hangus'])" @change="clearDeleteError('paham-hangus')" />
+                <span>Saya paham paketku hangus.</span>
+              </label>
+              <FieldError field="paham-hangus" :message="deleteErrors['paham-hangus']" />
             </div>
+            <PasswordField id="sandi-hapus" v-model="deletePassword" label="Masukkan kata sandi untuk konfirmasi" autocomplete="current-password" :error="deleteErrors['sandi-hapus']" @edit="clearDeleteError('sandi-hapus')" />
             <p v-if="deleteError" role="alert" class="rounded-lg bg-danger/10 px-3 py-2.5 text-sm text-danger">{{ deleteError }}</p>
             <div class="flex flex-wrap gap-2">
-              <button type="submit" class="btn btn-primary btn-sm !bg-danger" :disabled="deleteBusy || !deletePassword">Hapus permanen</button>
-              <button type="button" class="btn btn-quiet btn-sm" :disabled="deleteBusy" @click="confirmingDelete = false; deletePassword = ''; deleteError = ''">Batal</button>
+              <button type="submit" class="btn btn-primary btn-sm !bg-danger" :disabled="deleteBusy">Hapus permanen</button>
+              <button type="button" class="btn btn-quiet btn-sm" :disabled="deleteBusy" @click="confirmingDelete = false; deletePassword = ''; deleteError = ''; understand = false; clearDeleteError()">Batal</button>
             </div>
           </form>
         </article>

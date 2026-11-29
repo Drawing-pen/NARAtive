@@ -12,7 +12,7 @@ from app.core.plans import BANKS, LIMITS, PAY_PER_CHECK_MAX, PAY_PER_CHECK_PRICE
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.db.models import Transaction, User
-from app.services import billing, invoice, payments
+from app.services import account_admin, billing, invoice, payments
 
 router = APIRouter(prefix="/billing", tags=["billing"])
 log = logging.getLogger("uvicorn.error")
@@ -54,7 +54,6 @@ def overview(user: User = Depends(get_current_user), db: Session = Depends(get_d
 
 
 def _reusable_order(db: Session, user: User, body: CheckoutIn, quantity: int) -> Transaction | None:
-    """Pesanan Snap yang masih menunggu dan sama persis dipakai ulang agar membuka halaman bayar tidak menumpuk pesanan (R33)."""
     plan = body.plan if body.kind == "upgrade" else None
     query = select(Transaction).where(
         Transaction.user_id == user.id, Transaction.kind == body.kind, Transaction.quantity == quantity,
@@ -102,9 +101,9 @@ def checkout(response: Response, body: CheckoutIn, user: User = Depends(get_curr
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Gagal membuat {what}. {e}")
 
     db.add(tx)
+    db.flush()
+    billing.record(db, tx, "checkout", "Pesanan dibuat (Snap)" if body.bank is None else "Pesanan dibuat (Virtual Account)")
     db.commit()
-    if body.bank is not None:
-        billing.send_instructions(user, tx)
     return tx
 
 
@@ -140,12 +139,22 @@ def get_invoice_pdf(order_id: str, user: User = Depends(get_current_user), db: S
     )
 
 
+@router.post("/transactions/{order_id}/invoice/email")
+def email_invoice(order_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    tx = _paid_transaction(db, user, order_id)
+    billing.resend_invoice(user, tx)
+    return {"sent_to": account_admin.mask_email(user.email)}
+
+
 @router.post("/transactions/{order_id}/check", response_model=TransactionOut)
 def check_transaction(order_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     tx = db.scalar(select(Transaction).where(Transaction.order_id == order_id, Transaction.user_id == user.id))
     if tx is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Transaksi tidak ditemukan.")
-    return billing.recheck(db, tx)
+    billing.recheck(db, tx)
+    billing.record(db, tx, "user_check", f"Diperiksa pengguna; status sekarang {tx.status}")
+    db.commit()
+    return tx
 
 
 @router.post("/transactions/{order_id}/cancel", response_model=TransactionOut)
@@ -156,6 +165,7 @@ def cancel_transaction(order_id: str, user: User = Depends(get_current_user), db
     if tx.provider == "midtrans":
         payments.cancel_va(tx.order_id)
     tx.status = "cancelled"
+    billing.record(db, tx, "cancel", "Dibatalkan pengguna")
     db.commit()
     return tx
 
@@ -173,7 +183,7 @@ def simulate_payment(
     method = body.method if body and body.method else ("bca" if tx.bank is None else None)
     if method:
         tx.payment_method = payments.SIM_METHODS[method]
-    billing.settle(db, tx)
+    billing.settle(db, tx, source="simulate")
     return tx
 
 
@@ -187,17 +197,21 @@ def midtrans_notification(payload: dict = Body(...), db: Session = Depends(get_d
     tx = db.scalar(select(Transaction).where(Transaction.order_id == str(payload.get("order_id", ""))))
     if tx is None or tx.provider != "midtrans":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Transaksi tidak ditemukan.")
+    billing.record(db, tx, "webhook", "Notifikasi diterima", gateway=payload)
     try:
         if int(float(payload.get("gross_amount", 0))) != tx.amount:
             raise ValueError
     except (TypeError, ValueError):
         log.warning("Notifikasi %s ditolak: nominal tidak cocok", tx.order_id)
+        billing.record(db, tx, "webhook", "Ditolak: nominal tidak cocok", gateway=payload, skip_repeat=True)
+        db.commit()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Nominal tidak cocok.")
 
     new_status = payments.map_status(str(payload.get("transaction_status", "")))
     if new_status == "paid":
-        billing.settle(db, tx, payload)
-    elif new_status and tx.status == "pending":
+        billing.settle(db, tx, payload, source="webhook")
+    elif new_status and new_status != tx.status and tx.status == "pending":
+        billing.record(db, tx, "webhook", f"Status berubah menjadi {new_status}", gateway=payload)
         tx.status = new_status
-        db.commit()
+    db.commit()
     return {"ok": True}

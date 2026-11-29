@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 
-vi.mock('@/lib/auth', () => ({ auth: { user: { name: 'Rana', email: 'rana@example.com' } }, logout: vi.fn() }))
+vi.mock('@/lib/auth', () => ({ auth: { user: { name: 'Rana', email: 'rana@example.com' } }, hasTier: () => true, logout: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
 import Navbar from '@/components/Navbar.vue'

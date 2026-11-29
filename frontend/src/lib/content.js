@@ -81,17 +81,17 @@ export const PLAN_DETAILS = [
   {
     key: 'standard', tier: 'free', name: 'Standard', tag: 'Gratis', icon: 'lucide:user',
     limits: ['50 halaman per unggahan', '3 analisis per bulan', '3 e-book aktif'],
-    features: ['Rating dan rentang usia', 'Persentase konten dewasa dan bobot cerita', 'Mode baca dan Safe Mode standar'],
+    features: ['Rating dan rentang usia', 'Persentase konten dewasa dan bobot cerita', 'Mode baca dengan Safe Mode standar', 'Kelompokkan e-book menjadi seri'],
   },
   {
     key: 'middle', tier: 'middle', name: 'Middle', tag: 'Menengah', icon: 'lucide:sparkles',
     limits: ['300 halaman per unggahan', '15 analisis per bulan', '50 e-book aktif'],
-    features: ['Semua fitur Standard', 'Rincian per dimensi dan alasan rating', 'Rangkuman cerita per bab', 'Deskripsi tokoh', 'Relasi antar tokoh'],
+    features: ['Semua fitur Standard', 'Rincian per dimensi dan alasan rating', 'Rangkuman cerita otomatis per bab', 'Deskripsi tokoh dan relasi antar tokoh otomatis', 'Invoice PDF dikirim ke email'],
   },
   {
     key: 'high', tier: 'high', name: 'High', tag: 'Lengkap', popular: true, icon: 'lucide:crown',
     limits: ['Tanpa batas halaman', 'Tanpa batas analisis', 'Tanpa batas koleksi'],
-    features: ['Semua fitur Middle', 'Profil sensitivitas personal', 'Unduh hasil analisis (PDF beranotasi)'],
+    features: ['Semua fitur Middle', 'Buku Utuh: hasil, rangkuman, tokoh, dan mode baca gabungan satu seri', 'Profil sensitivitas personal untuk Safe Mode', 'Unduh hasil analisis (PDF beranotasi)', 'Ganti foto tokoh dan cover e-book'],
   },
 ]
 
@@ -113,6 +113,11 @@ export const TX_STATUS = {
 }
 
 export const txItem = (tx) => (tx.kind === 'upgrade' ? `Paket ${TIERS[tx.plan].label} (30 hari)` : `${tx.quantity} analisis tambahan`)
+
+export function safeFileName(title) {
+  const cleaned = [...String(title ?? '')].map((c) => (/[\p{L}\p{N} _-]/u.test(c) ? c : '_')).join('').trim().slice(0, 80)
+  return cleaned || 'hasil'
+}
 
 export const num =(n) => (n === null || n === undefined ? '-' : String(n).replace('.', ','))
 

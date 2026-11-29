@@ -217,3 +217,114 @@ describe('masuk dan daftar tetap seperti semula', () => {
     expect(w.text()).toContain('Kami mengirim kode 6 angka')
   })
 })
+
+describe('kesalahan per kolom', () => {
+  const submit = async (w) => {
+    await w.find('form').trigger('submit')
+    await flushPromises()
+  }
+
+  it('daftar dengan semua kolom kosong: nama, email, dan kata sandi diberi pesan sendiri', async () => {
+    const w = open('daftar')
+    await submit(w)
+    expect(w.find('[data-test="error-nama"]').text()).toBe('Username wajib diisi.')
+    expect(w.find('[data-test="error-email"]').text()).toBe('Email wajib diisi.')
+    expect(w.find('[data-test="error-sandi"]').text()).toBe('Kata sandi minimal 8 karakter.')
+    expect(startRegistration).not.toHaveBeenCalled()
+  })
+
+  it('kolom bermasalah ditandai untuk pembaca layar dan tombol tidak terkunci', async () => {
+    const w = open('daftar')
+    expect(w.find('button[type="submit"]').element.disabled).toBe(false)
+    await submit(w)
+    expect(w.find('#email').attributes('aria-invalid')).toBe('true')
+    expect(w.find('#email').attributes('aria-describedby')).toBe('error-email')
+  })
+
+  it('masuk dengan kata sandi kosong menandai kolom kata sandi saja', async () => {
+    const w = open('masuk')
+    await w.find('#email').setValue('rana@example.com')
+    await submit(w)
+    expect(w.find('[data-test="error-sandi"]').text()).toBe('Kata sandi wajib diisi.')
+    expect(w.find('[data-test="error-email"]').exists()).toBe(false)
+    expect(login).not.toHaveBeenCalled()
+  })
+
+  it('mengetik di kolom menghapus pesan kolom itu saja', async () => {
+    const w = open('daftar')
+    await submit(w)
+    await w.find('#email').setValue('a@b.co')
+    expect(w.find('[data-test="error-email"]').exists()).toBe(false)
+    expect(w.find('[data-test="error-nama"]').exists()).toBe(true)
+  })
+
+  it('langkah kode: kode salah dan kata sandi baru pendek ditandai di kolomnya', async () => {
+    const w = open('lupa')
+    await ask(w)
+    await w.find('#kode').setValue('12')
+    await submit(w)
+    expect(w.find('[data-test="error-kode"]').text()).toBe('Masukkan kode 6 angka dari emailmu.')
+    expect(w.find('[data-test="error-sandi"]').text()).toBe('Kata sandi minimal 8 karakter.')
+    expect(resetPassword).not.toHaveBeenCalled()
+  })
+
+  it('galat dari server tetap tampil sebagai pesan umum, bukan di kolom', async () => {
+    login.mockRejectedValue({ response: { data: { detail: 'Email atau kata sandi salah.' } } })
+    const w = open('masuk')
+    await w.find('#email').setValue('rana@example.com')
+    await w.find('#sandi').setValue('salahsalah')
+    await submit(w)
+    expect(w.find('[role="alert"]').text()).toContain('Email atau kata sandi salah.')
+    expect(w.find('[data-test="error-sandi"]').exists()).toBe(false)
+  })
+
+  it('memuat tombol WhatsApp untuk kendala masuk atau daftar', () => {
+    const link = open('masuk').find('[data-test="contact"]')
+    expect(link.attributes('href')).toContain('wa.me/628998361384')
+    expect(link.text()).toContain('Kendala masuk atau daftar')
+  })
+})
+
+describe('lupa kata sandi dengan email yang belum pernah terdaftar', () => {
+  const notRegistered = { response: { status: 404, data: { detail: 'Email ini belum pernah terdaftar.' } } }
+
+  it('pesan server tampil di bawah kolom email, bukan sebagai pesan umum', async () => {
+    requestPasswordReset.mockRejectedValue(notRegistered)
+    const w = open('lupa')
+    await ask(w, 'baru@example.com')
+    expect(w.find('[data-test="error-email"]').text()).toBe('Email ini belum pernah terdaftar.')
+    expect(w.find('[role="alert"]').attributes('data-test')).toBe('error-email')
+    expect(w.text()).not.toContain('Kode verifikasi')
+  })
+
+  it('tetap di langkah email dan tidak memulai hitung mundur kirim ulang', async () => {
+    requestPasswordReset.mockRejectedValue(notRegistered)
+    const w = open('lupa')
+    await ask(w, 'baru@example.com')
+    expect(w.find('#email').exists()).toBe(true)
+    expect(w.find('#kode').exists()).toBe(false)
+  })
+
+  it('mengetik di kolom email menghapus pesannya', async () => {
+    requestPasswordReset.mockRejectedValue(notRegistered)
+    const w = open('lupa')
+    await ask(w, 'baru@example.com')
+    await w.find('#email').setValue('baru2@example.com')
+    expect(w.find('[data-test="error-email"]').exists()).toBe(false)
+  })
+
+  it('galat lain tetap tampil sebagai pesan umum', async () => {
+    requestPasswordReset.mockRejectedValue({ response: { status: 500, data: { detail: 'Server sibuk.' } } })
+    const w = open('lupa')
+    await ask(w, 'baru@example.com')
+    expect(w.find('[data-test="error-email"]').exists()).toBe(false)
+    expect(w.find('[role="alert"]').text()).toContain('Server sibuk.')
+  })
+
+  it('email yang terdaftar tetap berlanjut ke langkah kode', async () => {
+    const w = open('lupa')
+    await ask(w)
+    expect(w.find('#kode').exists()).toBe(true)
+  })
+})
+

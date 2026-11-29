@@ -42,10 +42,10 @@ class TestForgot:
         assert mail["to"] == "rana@example.com" and mail["subject"] == "Atur ulang kata sandi NARAtive"
         assert len(code_from(mail)) == 6 and mail["html"]
 
-    def test_an_unknown_email_gets_the_same_answer_but_no_mail(self, client, db, outbox):
+    def test_an_unknown_email_is_told_it_was_never_registered_and_gets_no_mail(self, client, db, outbox):
         res = forgot(client, "tidakada@example.com")
-        assert res.status_code == 202
-        assert res.json() == {"email": "tidakada@example.com", "expires_in": 600, "resend_after": 60}
+        assert res.status_code == 404
+        assert res.json()["detail"] == "Email ini belum pernah terdaftar."
         assert outbox == [] and db.query(models.PasswordReset).count() == 0
 
     def test_the_email_is_case_insensitive(self, client, user, outbox):
@@ -55,7 +55,7 @@ class TestForgot:
     def test_an_inactive_account_gets_no_mail(self, client, db, user, outbox):
         user.is_active = False
         db.commit()
-        assert forgot(client).status_code == 202
+        assert forgot(client).status_code == 404
         assert outbox == [] and db.query(models.PasswordReset).count() == 0
 
     def test_a_malformed_email_is_rejected(self, client):

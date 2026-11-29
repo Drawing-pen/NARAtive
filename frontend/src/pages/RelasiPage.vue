@@ -8,10 +8,12 @@ import ProgressLoader from '@/components/ProgressLoader.vue'
 import { LOADING_TIPS, RELATION_TYPES, initials, relationType } from '@/lib/content'
 import { useCharacters } from '@/lib/characters'
 
-const props = defineProps({ id: { type: String, required: true } })
+const props = defineProps({ id: { type: String, required: true }, series: { type: Boolean, default: false } })
 
-const { doc, data, loading, missing, error, locked, starting, start } = useCharacters(() => props.id)
-const canCreate = computed(() => hasTier('middle'))
+const { doc, data, loading, missing, error, locked, starting, start, seriesNotReady } = useCharacters(() => props.id, () => props.series)
+const canCreate = computed(() => !props.series && hasTier('middle'))
+const base = computed(() => (props.series ? `/collections/${props.id}/whole` : `/documents/${props.id}`))
+const charactersRoute = computed(() => ({ name: props.series ? 'whole-characters' : 'characters', params: { id: props.id } }))
 
 const chapters = ref([])
 const pos = ref(null)
@@ -23,7 +25,7 @@ let timer = null
 
 onMounted(async () => {
   try {
-    chapters.value = (await api.get(`/documents/${props.id}/chapters`)).data
+    chapters.value = (await api.get(`${base.value}/chapters`)).data
   } catch {
     chapters.value = []
   }
@@ -215,7 +217,7 @@ async function loadPhotos(list) {
   for (const c of list) {
     if (!c.has_photo || photos.value[c.id]) continue
     try {
-      const { data: blob } = await api.get(`/documents/${props.id}/characters/${c.id}/photo`, { responseType: 'blob' })
+      const { data: blob } = await api.get(`${base.value}/characters/${c.id}/photo`, { responseType: 'blob' })
       photos.value = { ...photos.value, [c.id]: URL.createObjectURL(blob) }
     } catch {
       /* tetap memakai inisial */
@@ -245,7 +247,7 @@ const summaryLabel = computed(
 
     <template v-else-if="doc">
       <section class="space-y-2">
-        <p class="eyebrow">Relasi antar tokoh</p>
+        <p class="eyebrow">{{ series ? 'Relasi gabungan' : 'Relasi antar tokoh' }}</p>
         <h1 class="text-3xl leading-tight font-semibold break-words sm:text-4xl">{{ doc.title }}</h1>
       </section>
 
@@ -267,6 +269,12 @@ const summaryLabel = computed(
         <Icon icon="lucide:hourglass" class="size-10 text-lavender" />
         <p class="max-w-md text-sm text-muted">Relasi tokoh bisa dilihat setelah analisis buku ini selesai.</p>
         <RouterLink :to="{ name: 'document', params: { id } }" class="btn btn-primary btn-sm">Lihat status analisis</RouterLink>
+      </section>
+
+      <section v-else-if="series && seriesNotReady" class="card grid place-items-center gap-3 px-6 py-14 text-center" data-test="series-not-ready">
+        <Icon icon="lucide:hourglass" class="size-10 text-lavender" />
+        <p class="max-w-md text-sm text-muted">{{ seriesNotReady }}</p>
+        <RouterLink :to="{ name: 'whole', params: { id } }" class="btn btn-primary btn-sm">Kembali ke Buku Utuh</RouterLink>
       </section>
 
       <section v-else-if="!data?.status" class="card grid place-items-center gap-4 px-6 py-14 text-center">
@@ -309,7 +317,7 @@ const summaryLabel = computed(
           <h2 class="text-2xl font-semibold">Tokoh belum cukup</h2>
           <p class="max-w-md text-sm text-muted">Peta relasi membutuhkan minimal dua tokoh yang terdeteksi.</p>
         </div>
-        <RouterLink :to="{ name: 'characters', params: { id } }" class="btn btn-quiet btn-sm">Lihat deskripsi tokoh</RouterLink>
+        <RouterLink :to="charactersRoute" class="btn btn-quiet btn-sm">Lihat deskripsi tokoh</RouterLink>
       </section>
 
       <template v-else>
@@ -477,7 +485,7 @@ const summaryLabel = computed(
             <Icon icon="lucide:info" class="mt-0.5 size-3.5 shrink-0" />
             Hubungan dibaca AI dari isi cerita dan hanya ditampilkan bila ada kutipan yang mendukungnya, tetapi jenis hubungan tetap perkiraan sehingga bisa keliru.
           </p>
-          <RouterLink :to="{ name: 'characters', params: { id } }" class="btn btn-quiet btn-sm">
+          <RouterLink :to="charactersRoute" class="btn btn-quiet btn-sm">
             <Icon icon="lucide:contact-round" class="size-4" />
             Deskripsi tokoh
           </RouterLink>

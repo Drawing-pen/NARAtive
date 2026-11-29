@@ -1,4 +1,3 @@
-"""Analisis sensor paragraf oleh LLM (R24). Teks seksual diredaksi sebelum dikirim; kamus tetap berlaku sebagai jaring pengaman."""
 import json
 import logging
 import time

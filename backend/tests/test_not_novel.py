@@ -104,7 +104,7 @@ class TestClassify:
 def other(monkeypatch):
     seen = []
 
-    def classify(texts):
+    def classify(texts, timeout=None):
         seen.append(list(texts))
         return "other"
 
@@ -144,12 +144,12 @@ class TestUpload:
         assert used(db, user) == 0 and queued == [] and leftovers(tmp_path) == []
 
     def test_a_novel_is_still_queued_and_uses_the_quota(self, client, db, auth, user, queued, monkeypatch):
-        monkeypatch.setattr(doc_type, "classify", lambda texts: "novel")
+        monkeypatch.setattr(doc_type, "classify", lambda texts, timeout=None: "novel")
         body = upload(client, auth, user, story_epub(), "Novel.epub", EPUB).json()
         assert body["status"] == "queued" and queued == [body["id"]] and used(db, user) == 1
 
     def test_a_pdf_novel_is_still_queued_and_uses_the_quota(self, client, db, auth, user, queued, monkeypatch):
-        monkeypatch.setattr(doc_type, "classify", lambda texts: "novel")
+        monkeypatch.setattr(doc_type, "classify", lambda texts, timeout=None: "novel")
         doc_id = upload(client, auth, user, story_pdf()).json()["id"]
         db.expire_all()
         assert db.get(models.Document, doc_id).status == "queued" and queued == [doc_id] and used(db, user) == 1
@@ -202,3 +202,68 @@ class TestActiveBooks:
 
 def test_the_admin_statistics_count_non_novels():
     assert "not_novel" in admin_stats.DOC_STATUSES
+
+
+class TestTimeout:
+    def slow(self, monkeypatch, seconds):
+        import time
+
+        def fake(prompt, **kwargs):
+            time.sleep(seconds)
+            return json.dumps({"jenis": "bukan_cerita", "alasan": "contoh"})
+
+        monkeypatch.setattr(doc_type, "_generate", fake)
+        monkeypatch.setattr(doc_type, "configured", lambda: True)
+
+    def test_the_default_is_twenty_seconds(self):
+        assert settings.document_type_timeout == 20.0
+
+    def test_an_answer_that_is_too_late_counts_as_a_novel(self, monkeypatch, caplog):
+        self.slow(monkeypatch, 0.6)
+        assert doc_type.classify(["Satu paragraf cerita."], timeout=0.05) == "novel"
+        assert any("batas waktu" in r.getMessage().lower() for r in caplog.records)
+
+    def test_an_answer_in_time_is_used(self, monkeypatch):
+        self.slow(monkeypatch, 0.0)
+        assert doc_type.classify(["Satu paragraf cerita."], timeout=5) == "other"
+
+    def test_without_a_timeout_it_waits(self, monkeypatch):
+        self.slow(monkeypatch, 0.2)
+        assert doc_type.classify(["Satu paragraf cerita."]) == "other"
+
+    def test_an_error_inside_the_call_still_counts_as_a_novel(self, monkeypatch):
+        def boom(prompt, **kwargs):
+            raise SummaryError("mati")
+
+        monkeypatch.setattr(doc_type, "_generate", boom)
+        monkeypatch.setattr(doc_type, "configured", lambda: True)
+        assert doc_type.classify(["Satu paragraf cerita."], timeout=5) == "novel"
+
+    def test_an_epub_upload_passes_the_configured_timeout(self, client, auth, user, queued, monkeypatch):
+        seen = []
+
+        def classify(texts, timeout=None):
+            seen.append(timeout)
+            return "novel"
+
+        monkeypatch.setattr(doc_type, "classify", classify)
+        monkeypatch.setattr(settings, "document_type_timeout", 7.5)
+        upload(client, auth, user, story_epub(), "Novel.epub", EPUB)
+        assert seen == [7.5]
+
+    def test_a_slow_check_does_not_block_an_epub_upload(self, client, db, auth, user, queued, monkeypatch):
+        self.slow(monkeypatch, 1.0)
+        monkeypatch.setattr(settings, "document_type_timeout", 0.05)
+        body = upload(client, auth, user, story_epub(), "Novel.epub", EPUB).json()
+        assert body["status"] == "queued" and queued == [body["id"]]
+
+    def test_the_pdf_reader_gives_no_timeout(self, client, auth, user, queued, monkeypatch):
+        seen = []
+
+        def classify(texts, timeout=None):
+            seen.append(timeout)
+            return "novel"
+
+        monkeypatch.setattr(doc_type, "classify", classify)
+        upload(client, auth, user, story_pdf())
+        assert seen == [None]

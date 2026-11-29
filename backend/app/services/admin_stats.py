@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.plans import LIMITS
@@ -71,13 +71,47 @@ def _years(users, transactions, documents, now: datetime, selected: int | None) 
     return list(range(first, last + 1))
 
 
-def overview(db: Session, year: int | None = None, month: int | None = None) -> dict:
+def payments_list(db: Session, status: str | None = None, year: int | None = None, month: int | None = None, limit: int = 50) -> dict:
+    """Daftar pesanan untuk admin (R35): memuat nama dan email pembeli, sebagai bukti bila ada sengketa pembayaran."""
+    filters = []
+    if status:
+        filters.append(Transaction.status == status)
+    if year is not None:
+        period = make_period(datetime.utcnow().date(), year, month)
+        filters.append(Transaction.created_at >= period.start)
+        filters.append(Transaction.created_at < period.end)
+    total = db.scalar(select(func.count()).select_from(Transaction).where(*filters)) or 0
+    rows = db.execute(
+        select(Transaction, User.name, User.email, User.deleted_at)
+        .join(User, User.id == Transaction.user_id)
+        .where(*filters)
+        .order_by(Transaction.created_at.desc(), Transaction.id.desc())
+        .limit(limit)
+    ).all()
+    now = datetime.utcnow()
+    items = []
+    for tx, name, email, deleted_at in rows:
+        pending = tx.status == "pending"
+        items.append({
+            "order_id": tx.order_id, "kind": tx.kind, "plan": tx.plan, "quantity": tx.quantity, "amount": tx.amount, "status": tx.status,
+            "method": tx.payment_method or (f"Virtual Account {tx.bank.upper()}" if tx.bank else None),
+            "provider": tx.provider, "created_at": tx.created_at, "expires_at": tx.expires_at, "paid_at": tx.paid_at,
+            "waiting_minutes": int((now - tx.created_at).total_seconds() // 60) if pending else None,
+            "overdue": pending and tx.expires_at < now,
+            "buyer_name": name, "buyer_email": email, "buyer_deleted_at": deleted_at,
+        })
+    return {"total": total, "items": items}
+
+
+def overview(db: Session, year: int | None = None, month: int | None = None, include_admin: bool = False) -> dict:
     now = datetime.utcnow()
     today = now.date()
     period = make_period(today, year, month)
     current_month = now.strftime("%Y-%m")
 
-    users = list(db.scalars(select(User).where(User.role != "admin")))
+    scope = [] if include_admin else [User.role != "admin"]
+    users = list(db.scalars(select(User).where(*scope, User.deleted_at.is_(None))))
+    deleted_accounts = db.scalar(select(func.count()).select_from(User).where(*scope, User.deleted_at.is_not(None))) or 0
     active = [u for u in users if u.is_active]
     per_tier = Counter(u.paid_tier for u in active)
     signups = Counter(period.bucket(u.created_at) for u in users if period.contains(u.created_at))
@@ -85,7 +119,7 @@ def overview(db: Session, year: int | None = None, month: int | None = None) -> 
     rows = list(db.execute(
         select(Transaction.kind, Transaction.plan, Transaction.amount, Transaction.status, Transaction.paid_at, Transaction.created_at)
         .join(User, User.id == Transaction.user_id)
-        .where(User.role != "admin")
+        .where(*scope)
     ))
     shown_rows = [r for r in rows if period.contains(r.created_at)] if period.filters_tables else rows
     status_count = Counter(r.status for r in shown_rows)
@@ -103,12 +137,17 @@ def overview(db: Session, year: int | None = None, month: int | None = None) -> 
     docs = list(db.execute(
         select(Document.status, Document.created_at, Document.failure_reason, Document.summary_status, Document.characters_status)
         .join(User, User.id == Document.user_id)
-        .where(User.role != "admin")
+        .where(*scope)
     ))
     shown_docs = [d for d in docs if period.contains(d.created_at)] if period.filters_tables else docs
     doc_count = Counter(d.status for d in shown_docs)
     reasons = Counter(d.failure_reason for d in shown_docs if d.status == "failed" and d.failure_reason)
     uploads = Counter(period.bucket(d.created_at) for d in docs if period.contains(d.created_at))
+
+    needs_check = db.scalar(
+        select(func.count()).select_from(Transaction).join(User, User.id == Transaction.user_id)
+        .where(*scope, Transaction.status == "pending", Transaction.expires_at < now)
+    ) or 0
 
     quota_period = {"last30": current_month, "month": f"{year}-{month:02d}" if month else None, "year": None}[period.mode]
     at_limit = None
@@ -125,6 +164,7 @@ def overview(db: Session, year: int | None = None, month: int | None = None) -> 
             "total": len(users),
             "inactive": len(users) - len(active),
             "per_tier": {t: per_tier.get(t, 0) for t in ("free", "middle", "high")},
+            "deleted": deleted_accounts,
             "registered": sum(signups.values()),
             "signups": _series(period.buckets, signups, "count"),
         },
@@ -135,6 +175,7 @@ def overview(db: Session, year: int | None = None, month: int | None = None) -> 
             "by_status": {s: status_count.get(s, 0) for s in TX_STATUSES},
             "by_plan": by_plan,
             "per_day": _series(period.buckets, per_bucket, "amount"),
+            "needs_check": needs_check,
         },
         "documents": {
             "total": len(shown_docs),

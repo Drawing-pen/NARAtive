@@ -1,5 +1,6 @@
 import json
 import logging
+import threading
 
 from app.core.config import settings
 from app.ml.lexicon import redact as redact_terms, sexual_lexicon_score
@@ -52,10 +53,7 @@ def sample(texts: list[str]) -> str:
     return SEPARATOR.join([start, middle, end])
 
 
-def classify(texts: list[str]) -> str:
-    if not settings.document_type_check or not configured() or not any(t.strip() for t in texts):
-        return "novel"
-    prompt = f"{RUBRIC}\n\nJumlah paragraf: {len(texts)}\n\n<cuplikan>\n{sample(texts)}\n</cuplikan>"
+def _decide(prompt: str) -> str:
     try:
         raw = _generate(prompt, system=SYSTEM, schema=SCHEMA, temperature=0.0, max_tokens=2048, purpose="jenis dokumen")
         kind = json.loads(raw).get("jenis")
@@ -63,3 +61,19 @@ def classify(texts: list[str]) -> str:
         log.warning("Jenis dokumen tidak bisa ditentukan (%s); dianggap novel.", type(error).__name__)
         return "novel"
     return "other" if kind == "bukan_cerita" else "novel"
+
+
+def classify(texts: list[str], timeout: float | None = None) -> str:
+    if not settings.document_type_check or not configured() or not any(t.strip() for t in texts):
+        return "novel"
+    prompt = f"{RUBRIC}\n\nJumlah paragraf: {len(texts)}\n\n<cuplikan>\n{sample(texts)}\n</cuplikan>"
+    if timeout is None:
+        return _decide(prompt)
+    result: list[str] = []
+    worker = threading.Thread(target=lambda: result.append(_decide(prompt)), daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if not result:
+        log.warning("Pemeriksaan jenis dokumen melewati batas waktu %.0f detik; dianggap novel.", timeout)
+        return "novel"
+    return result[0]

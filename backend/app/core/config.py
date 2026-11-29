@@ -23,14 +23,22 @@ class Settings(BaseSettings):
     router_timeout: float = 300.0
     character_parallel: int = 3
     analyzer_chunk_chars: int = 20000
-    max_upload_mb: int = 100
+    max_upload_mb: int = 10
     ocr_enabled: bool = True
     ocr_languages: str = "ind+eng"
     ocr_dpi: int = 200
     tessdata_dir: str = ""
     document_type_check: bool = True
+    document_type_timeout: float = 20.0
     ocr_engine: str = "auto"
     ocr_timeout: float = 120.0
+    ocr_threads: int = 1
+    ocr_nice: int = 10
+    ocr_workers: int = 1
+    ocr_max_pages: int = 500
+    ocr_confirm_pages: int = 50
+    ocr_split_pages: int = 100
+    ocr_seconds_per_page: float = 1.8
     vision_batch_pages: int = 8
     vision_batch_mb: float = 6.0
     vision_max_pages: int = 60
@@ -48,6 +56,9 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_from: str = "NARAtive <no-reply@narative.local>"
+    cron_secret: str = ""
+    scheduler_enabled: bool = False
+    scheduler_interval_minutes: int = 60
 
 
 settings = Settings()

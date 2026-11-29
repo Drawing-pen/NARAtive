@@ -3,7 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import api, { errorMessage } from '@/lib/api'
 import { hasTier } from '@/lib/auth'
 import { showUpgrade } from '@/lib/upgrade'
-import { LOADING_TIPS, RATINGS, UPCOMING, formatDate, num } from '@/lib/content'
+import { LOADING_TIPS, RATINGS, UPCOMING, formatDate, num, safeFileName } from '@/lib/content'
 import AuthImage from '@/components/AuthImage.vue'
 import NotNovelNotice from '@/components/NotNovelNotice.vue'
 import PictureControls from '@/components/PictureControls.vue'
@@ -69,7 +69,7 @@ async function downloadPdf() {
     const url = URL.createObjectURL(res.data)
     const a = document.createElement('a')
     a.href = url
-    a.download = `NARAtive - ${doc.value.title}.pdf`
+    a.download = `NARAtive - ${safeFileName(doc.value.title)}.pdf`
     document.body.appendChild(a)
     a.click()
     a.remove()
@@ -172,8 +172,8 @@ onBeforeUnmount(() => clearInterval(timer))
           <div class="space-y-3">
             <p class="eyebrow">Hasil analisis konten</p>
             <div v-if="!editing" class="flex items-start gap-2">
-              <h1 class="text-3xl leading-tight font-semibold break-words sm:text-4xl">{{ doc.title }}</h1>
-              <button class="btn btn-quiet btn-sm mt-1 shrink-0 !px-2.5" title="Ubah judul" aria-label="Ubah judul e-book" @click="startRename">
+              <h1 class="min-w-0 flex-1 text-3xl leading-tight font-semibold [overflow-wrap:anywhere] sm:text-4xl" data-test="doc-title">{{ doc.title }}</h1>
+              <button class="icon-btn mt-1" data-test="rename" title="Ubah judul" aria-label="Ubah judul e-book" @click="startRename">
                 <Icon icon="lucide:pencil" class="size-4" />
               </button>
             </div>
@@ -201,6 +201,10 @@ onBeforeUnmount(() => clearInterval(timer))
               <span class="chip bg-sand text-navy"><Icon icon="lucide:file-text" class="size-3.5" />{{ doc.page_count }} halaman</span>
               <span class="chip bg-sand text-navy"><Icon icon="lucide:calendar" class="size-3.5" />{{ formatDate(doc.created_at) }}</span>
             </div>
+            <p v-if="doc.language === 'other'" data-test="language-warning" class="flex items-start gap-2 rounded-lg bg-amber/25 px-3 py-2 text-sm text-navy">
+              <Icon icon="lucide:languages" class="mt-0.5 size-4 shrink-0" />
+              Naskah ini tampaknya bukan berbahasa Indonesia atau Inggris. NARAtive dirancang untuk dua bahasa itu, jadi akurasi deteksi bisa turun.
+            </p>
           </div>
 
           <div v-if="doc.status === 'done'" class="grid gap-3 sm:grid-cols-2">
@@ -215,7 +219,7 @@ onBeforeUnmount(() => clearInterval(timer))
             <div class="space-y-2 rounded-xl bg-paper p-4">
               <p class="eyebrow">Rentang usia</p>
               <div class="flex items-center gap-3">
-                <span class="grid size-10 place-items-center rounded-xl bg-sand text-navy"><Icon icon="lucide:users" class="size-5" /></span>
+                <span class="grid size-10 place-items-center text-navy"><Icon icon="lucide:users" class="size-5" /></span>
                 <span class="font-display text-3xl font-semibold text-navy">{{ doc.age_range }}</span>
               </div>
               <p class="text-sm text-muted">Usia pembaca yang disarankan berdasarkan rating.</p>
@@ -287,7 +291,7 @@ onBeforeUnmount(() => clearInterval(timer))
           <article class="card space-y-3 p-6">
             <p class="eyebrow">Konten dewasa</p>
             <div class="flex items-center gap-3">
-              <span class="grid size-11 place-items-center rounded-xl bg-sand text-navy"><Icon icon="lucide:shield-alert" class="size-6" /></span>
+              <span class="grid size-11 place-items-center text-navy"><Icon icon="lucide:shield-alert" class="size-6" /></span>
               <span class="font-display text-4xl font-semibold text-navy tabular-nums">{{ num(doc.pct_adult) }}%</span>
             </div>
             <p class="text-sm text-muted">Paragraf yang terdeteksi memuat konten seksual atau kekerasan (bahasa kasar tidak dihitung).</p>
@@ -296,7 +300,7 @@ onBeforeUnmount(() => clearInterval(timer))
           <article class="card space-y-3 p-6">
             <p class="eyebrow">Bobot cerita</p>
             <div class="flex items-center gap-3">
-              <span class="grid size-11 place-items-center rounded-xl bg-sand text-navy"><Icon icon="lucide:weight" class="size-6" /></span>
+              <span class="grid size-11 place-items-center text-navy"><Icon icon="lucide:weight" class="size-6" /></span>
               <span class="font-display text-4xl font-semibold text-navy tabular-nums">{{ num(doc.heaviness) }}</span>
             </div>
             <p class="text-sm text-muted">Skor 0 sampai 100: seberapa berat konflik dan tema cerita untuk diikuti.</p>
@@ -356,7 +360,7 @@ onBeforeUnmount(() => clearInterval(timer))
           <div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             <article v-for="f in UPCOMING" :key="f.uc" class="card flex flex-col gap-4 p-5 sm:max-lg:odd:last:col-span-2">
               <div class="flex items-center justify-between gap-2">
-                <span class="grid size-11 place-items-center rounded-xl bg-sand text-navy"><Icon :icon="f.icon" class="size-6" /></span>
+                <span class="grid size-11 place-items-center text-navy"><Icon :icon="f.icon" class="size-6" /></span>
                 <TierChip :tier="f.tier" />
               </div>
               <div class="space-y-1.5">

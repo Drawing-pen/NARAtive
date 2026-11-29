@@ -35,15 +35,15 @@ Presentasi diundur, tetapi proyek harus 100% minggu depan. Tes white/black box b
 6. Invoice baru dan di Riwayat tombol lihat dan unduh invoice: SELESAI KODE 2026-11-24 (R29, irisan 45; format acuan dari pemilik, tanpa kode VA). Sisa: lihat di peramban, redeploy. Butir 7 (harga) masih menunggu angka dari pemilik.
 7. Harga paket yang lebih proper (angka dari pemilik; SPEC dan tes tier ikut berubah).
 8. Pembayaran tanpa pindah ke halaman Midtrans: KODE DITULIS 2026-11-24 (R30, irisan 46, Snap embed). Tes ditulis tetapi belum dijalankan (pemilik yang menjalankan tes sejak 2026-11-24; lihat memori `pemilik-jalankan-tes`). Sisa: pemilik menjalankan tes dan melapor galat, coba dengan akun Midtrans sandbox (isi `MIDTRANS_CLIENT_KEY`, aktifkan Snap), migrasi 0023, redeploy.
-9. Hapus email tagihan; ganti dengan email pengingat langganan hampir habis. Butuh penjadwal harian: endpoint yang dipanggil cron eksternal gratis (disukai) atau Fly scheduled machine, karena mesin backend bisa tidur.
+9. Hapus email tagihan; ganti dengan email pengingat langganan hampir habis: KODE DITULIS 2026-11-26 (R38, irisan 55). Penjadwal = `POST /internal/daily` dengan header `X-Cron-Secret`; pemilik perlu mengisi `CRON_SECRET` (Fly: `flyctl secrets set CRON_SECRET=... -a narative-api-ipl26`, lokal: `backend/.env`) dan memasang cron eksternal gratis (mis. cron-job.org) sekali sehari. Penyapu pembayaran (C) dan angka perlu dicek (D) ikut.
 
 ### C. Admin dan poles
-10. UC-16 (suspend akun) saja; UC-15 (daftar akun) dibatalkan. Rancangan: cari lewat email persis, info disamarkan, alasan wajib, tabel audit log (migrasi baru), email pemberitahuan, reaktivasi, halaman kebijakan privasi. Pemilik menyesuaikan SRS/SDD/UC sendiri.
+10. UC-16 (suspend akun) saja; UC-15 (daftar akun) dibatalkan: KODE DITULIS 2026-11-26 (R39, irisan 56): cari lewat email persis, info disamarkan, alasan wajib, tabel `admin_actions` (migrasi 0026), email pemberitahuan, reaktivasi, halaman `/kebijakan-privasi`. Pemilik menyesuaikan SRS/SDD/UC sendiri.
 11. Filter bulan/tahun di dashboard admin: KODE DITULIS 2026-11-24 (R31, irisan 47); tes dijalankan pemilik. Sisa: lihat di peramban.
-12. Animasi lebih menarik dan tampilan mobile (kerjakan terakhir, beri batas waktu).
+12. Animasi lebih menarik dan tampilan mobile: KODE DITULIS 2026-11-26 (R40, irisan 57). Audit mobile dari kode; pemilik perlu melihat di peramban (DevTools mode perangkat 390 px) dan di HP.
 
 ### D. Setelah fitur beku
-13. Tes white box (pytest, pytest-cov, radon: cakupan, kompleksitas siklomatik, basis path) dan black box API (pytest: partisi ekivalen, nilai batas) dan black box UI (Playwright dengan server LLM palsu dan pembayaran tersimulasi). Dokumen md/pdf.
+13. Tes white box dan black box: DOKUMEN SELESAI 2026-11-27 (irisan 58): `docs/pengujian/` (Excel dari template pemilik dan `PENGUJIAN_WHITEBOX.md`). White box dan black box API lewat pytest (1.856 tes lulus, cakupan 89,5%); black box UI dijalankan MANUAL oleh pemilik di web final (Playwright tidak dipasang). Sisa: jalankan ulang pytest untuk dua berkas tes baru (`test_document_title.py`, `test_auth_boundaries.py`), susun ulang Excel, impor ke Google Sheets, isi hasil manual, ubah ke PDF bila perlu.
 14. Sinkron SRS/SDD/diagram (tanpa XLM, UC-15 dicabut, UC-16 ditambah, invoice, pengingat, filter).
 15. Deploy akhir: redeploy backend, build ulang frontend Netlify bila UI berubah (Make public), admin di Fly, URL notifikasi Midtrans, latihan presentasi, lalu kembalikan Fly ke hemat.
 
@@ -101,7 +101,7 @@ Keadaan: semua kode sampai irisan 48 sudah lulus tes backend dan frontend di lap
 9. **Uji asap setelah deploy (urut):** daftar atau masuk; unggah EPUB novel lalu lihat progres 0 sampai 100 dan rating; unggah artikel PDF lalu pastikan "Dokumen ini bukan novel" tanpa kuota terpakai; unggah PDF scan atau tulisan tangan; beli paket lalu lihat metode pembayaran muncul di dalam halaman (sandbox), bayar, buka invoice dan unduh PDF, cek email invoice; halaman admin: filter bulan dan tahun, "Periksa pembayaran"; tampilan di HP.
 10. **Risiko yang diketahui:** (a) pemeriksaan bukan-novel untuk EPUB sinkron tanpa batas waktu pendek: bila 9router dan Gemini mati, unggahan EPUB bisa menunggu lama (usulan: batas sekitar 20 detik, lewat itu dianggap novel; belum dikerjakan, menunggu persetujuan pemilik); (b) migrasi 0023 belum dicoba di Postgres; (c) Snap embed belum dicoba dengan akun Midtrans sungguhan; (d) semua tampilan baru belum dilihat di peramban dan HP; (e) cold start backend ±10 detik (502 sesaat itu wajar).
 11. **Setelah presentasi:** kembalikan Fly ke hemat (`auto_stop_machines='stop'`, `min_machines_running=0`), pertimbangkan menghapus `/data/model` dan `/data/hf` di volume, periksa tagihan Fly (kredit starter kedaluwarsa 28 Nov 2026).
-12. **Belum dikerjakan (butir sisa):** harga paket (menunggu brainstorming pemilik), email pengingat langganan beserta penjadwalnya dan penyapu pembayaran (C dan D di R32), UC-16 suspend akun, tampilan mobile (audit), animasi lain, tes white/black box dan dokumennya, sinkron SRS/SDD/diagram.
+12. **Belum dikerjakan (butir sisa) per 2026-11-26:** harga paket (pemilik masih bingung, dilewati), tes white/black box dan dokumennya, sinkron SRS/SDD/diagram. Irisan 54 sampai 57 (batas waktu EPUB, pengingat langganan beserta penjadwal dan penyapu, UC-16, animasi dan audit mobile) sudah ditulis kodenya tetapi tesnya belum dijalankan pemilik. Deploy berikutnya membawa migrasi 0024, 0025, 0026 dan rahasia baru `CRON_SECRET`.
 
 ## Keputusan yang masih ditunggu dari pemilik
 - Format invoice dan daftar harga baru.

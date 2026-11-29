@@ -66,7 +66,7 @@ def db():
 @pytest.fixture
 def outbox(monkeypatch):
     sent = []
-    monkeypatch.setattr(mailer, "send", lambda to, subject, body, html=None: sent.append({"to": to, "subject": subject, "body": body, "html": html}))
+    monkeypatch.setattr(mailer, "send", lambda to, subject, body, html=None, attachments=None: sent.append({"to": to, "subject": subject, "body": body, "html": html, "attachments": attachments}))
     return sent
 
 

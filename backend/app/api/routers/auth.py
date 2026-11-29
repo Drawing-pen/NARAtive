@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -47,6 +49,8 @@ def verify_registration(body: VerifyIn, db: Session = Depends(get_db)):
 @router.post("/password/forgot", response_model=RegistrationStarted, status_code=status.HTTP_202_ACCEPTED)
 def forgot_password(body: ResendIn, db: Session = Depends(get_db)):
     email = body.email.lower()
+    if not password_reset.registered(db, email):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, password_reset.NOT_REGISTERED)
     password_reset.start(db, email)
     return _started(email)
 
@@ -62,7 +66,7 @@ def login(body: LoginIn, db: Session = Depends(get_db)):
     if user is None or not verify_password(body.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, WRONG_LOGIN)
     if not user.is_active:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Akun tidak aktif.")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Akun ditangguhkan. Hubungi pengelola untuk bantuan.")
     return _token_for(user)
 
 
@@ -78,14 +82,16 @@ def rename(body: ProfileUpdate, user: User = Depends(get_current_user), db: Sess
     return user
 
 
-@router.put("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.put("/me/password", response_model=TokenOut)
 def change_password(body: PasswordChange, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if not verify_password(body.current_password, user.password_hash):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Kata sandi lama salah.")
     if body.new_password == body.current_password:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Kata sandi baru harus berbeda dari yang lama.")
     user.password_hash = hash_password(body.new_password)
+    user.password_changed_at = datetime.utcnow()
     db.commit()
+    return _token_for(user)
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)

@@ -15,3 +15,14 @@ system design/
 # salinan data 9router untuk deploy (berisi kunci, JANGAN di-commit)
 router_data.tgz
 *.tgz
+
+# Local Netlify folder
+.netlify
+
+# Laporan cakupan tes
+backend/.coverage
+backend/coverage.json
+backend/htmlcov/
+# hasil uji yang dihasilkan alat dan berkas uji pribadi
+backend/hasil_pytest.xml
+docs/pengujian/berkas_uji/

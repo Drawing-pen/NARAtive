@@ -78,7 +78,7 @@ const features = [
       <ol class="grid gap-5 md:grid-cols-3">
         <li v-for="(s, i) in steps" :key="s.title" class="card relative space-y-3 p-6">
           <span class="absolute top-5 right-6 font-display text-5xl font-semibold text-sand">{{ i + 1 }}</span>
-          <span class="grid size-12 place-items-center rounded-xl bg-navy text-amber"><Icon :icon="s.icon" class="size-6" /></span>
+          <span class="grid size-12 place-items-center text-navy"><Icon :icon="s.icon" class="size-6" /></span>
           <h3 class="text-xl font-semibold">{{ s.title }}</h3>
           <p class="text-sm text-muted">{{ s.text }}</p>
         </li>
@@ -108,7 +108,7 @@ const features = [
       </div>
       <ul class="grid gap-x-8 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
         <li v-for="f in features" :key="f.title" class="flex gap-4">
-          <span class="grid size-11 shrink-0 place-items-center rounded-xl bg-sand text-navy"><Icon :icon="f.icon" class="size-6" /></span>
+          <span class="grid size-11 shrink-0 place-items-center text-navy"><Icon :icon="f.icon" class="size-6" /></span>
           <div class="space-y-1">
             <h3 class="text-lg font-semibold">{{ f.title }}</h3>
             <p class="text-sm text-muted">{{ f.text }}</p>

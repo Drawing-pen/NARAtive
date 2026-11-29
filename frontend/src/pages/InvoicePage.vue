@@ -13,6 +13,23 @@ const blocked = ref('')
 const failed = ref(false)
 const downloading = ref(false)
 const downloadError = ref('')
+const emailing = ref(false)
+const emailNote = ref('')
+const emailError = ref('')
+
+async function sendEmail() {
+  emailing.value = true
+  emailNote.value = ''
+  emailError.value = ''
+  try {
+    const { data } = await api.post(`/billing/transactions/${props.orderId}/invoice/email`)
+    emailNote.value = `Invoice dikirim ke ${data.sent_to}.`
+  } catch (e) {
+    emailError.value = errorMessage(e, 'Gagal mengirim invoice ke email. Coba lagi.')
+  } finally {
+    emailing.value = false
+  }
+}
 
 async function load() {
   loading.value = true
@@ -163,8 +180,14 @@ onMounted(load)
           <Icon :icon="downloading ? 'lucide:loader-circle' : 'lucide:download'" class="size-4.5" :class="{ 'animate-spin': downloading }" />
           Unduh PDF
         </button>
+        <button type="button" data-test="email-invoice" class="btn btn-outline" :disabled="emailing" @click="sendEmail">
+          <Icon :icon="emailing ? 'lucide:loader-circle' : 'lucide:mail'" class="size-4.5" :class="{ 'animate-spin': emailing }" />
+          Kirim ke email
+        </button>
         <RouterLink :to="{ name: 'profile', hash: '#riwayat' }" class="btn btn-outline">Kembali ke riwayat</RouterLink>
         <p v-if="downloadError" role="alert" class="w-full rounded-lg bg-danger/10 px-3 py-2.5 text-sm text-danger">{{ downloadError }}</p>
+        <p v-if="emailNote" role="status" data-test="email-note" class="w-full rounded-lg bg-lavender/20 px-3 py-2.5 text-sm text-navy">{{ emailNote }}</p>
+        <p v-if="emailError" role="alert" data-test="email-error" class="w-full rounded-lg bg-danger/10 px-3 py-2.5 text-sm text-danger">{{ emailError }}</p>
       </div>
     </template>
   </main>

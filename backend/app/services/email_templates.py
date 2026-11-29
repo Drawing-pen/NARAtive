@@ -83,24 +83,6 @@ def _rows(rows: list[tuple[str, str]]) -> str:
     return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;">{cells}</table>'
 
 
-def _highlight(label: str, value: str) -> str:
-    return (
-        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;"><tr>'
-        f'<td style="background:{SAND};border:1px solid {LINE};border-radius:12px;padding:16px 18px;">'
-        f'<div style="font-family:{FONT};font-size:12px;letter-spacing:1px;text-transform:uppercase;color:{MUTED};">{_e(label)}</div>'
-        f'<div style="padding-top:6px;font-family:{MONO};font-size:24px;font-weight:700;letter-spacing:2px;color:{NAVY};">{_e(value)}</div>'
-        f"</td></tr></table>"
-    )
-
-
-def _notice(text: str) -> str:
-    return (
-        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;"><tr>'
-        f'<td style="background:#fdf3dc;border-left:4px solid {AMBER};border-radius:6px;padding:12px 14px;'
-        f'font-family:{FONT};font-size:13px;line-height:1.5;color:{INK};">{_e(text)}</td></tr></table>'
-    )
-
-
 def _button(label: str, url: str) -> str:
     return (
         f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 8px;"><tr>'
@@ -173,42 +155,96 @@ def password_reset_email(name: str, code: str, minutes: int) -> Email:
     return Email("Atur ulang kata sandi NARAtive", text, html)
 
 
-def payment_instructions(user: User, tx: Transaction) -> Email:
-    bank = tx.bank.upper()
-    history = site_url("/profil#riwayat")
-    simulated = "Mode simulasi: nomor Virtual Account ini hanya contoh, tidak ada uang sungguhan."
-    steps = f"Buka ATM atau m-banking {bank}, pilih Transfer lalu Virtual Account, masukkan nomor di atas, dan bayar sesuai total."
-    lines = [
+def _days_phrase(days_left: int) -> str:
+    if days_left <= 0:
+        return "hari ini"
+    if days_left == 1:
+        return "besok"
+    return f"{days_left} hari lagi"
+
+
+def subscription_reminder(user: User, days_left: int) -> Email:
+    label = PLAN_LABEL[user.tier]
+    when = _days_phrase(days_left)
+    end = wib_date(user.tier_expires_at)
+    page = site_url("/berlangganan")
+    subject = f"Paket {label} NARAtive-mu berakhir {when}"
+    consequence = "Setelah berakhir, akunmu kembali ke paket Standard dengan batas Standard."
+    text = _text(
         f"Halo {user.name},",
-        "Pesananmu di NARAtive sudah dibuat. Selesaikan pembayaran sebelum batas waktu.",
-        f"No. pesanan : {tx.order_id}\nItem        : {item_label(tx)}\nTotal       : {money(tx.amount)}\n"
-        f"Bank        : {bank}\nNo. VA      : {tx.va_number}\nBatas bayar : {wib(tx.expires_at)}",
-        steps,
-    ]
-    if tx.provider == "simulated":
-        lines.append(simulated)
-    lines.append(f"Pembayaran terkonfirmasi otomatis. Pantau statusnya di {history}")
-    html_blocks = (
-        _title("Selesaikan pembayaranmu")
+        f"Paket {label} kamu di NARAtive berakhir {when}, tepatnya pada {end} (WIB).",
+        consequence,
+        f"Lihat paket: {page}",
+    )
+    html = _page(
+        subject,
+        f"Paket {label} kamu berakhir {when}.",
+        _title("Paketmu hampir berakhir")
         + _paragraph(f"Halo {user.name},")
-        + _paragraph("Pesananmu di NARAtive sudah dibuat. Transfer ke nomor Virtual Account berikut sebelum batas waktu.")
-        + _highlight(f"Virtual Account {bank}", tx.va_number)
-        + _rows([
-            ("Total", money(tx.amount)),
-            ("Item", item_label(tx)),
-            ("Batas pembayaran", wib(tx.expires_at)),
-            ("No. pesanan", tx.order_id),
-        ])
-        + _paragraph(steps)
-        + (_notice(simulated) if tx.provider == "simulated" else "")
-        + _paragraph("Pembayaran terkonfirmasi otomatis dan paketmu langsung aktif. Kamu juga bisa memantau statusnya kapan saja.")
-        + _button("Lihat riwayat pembayaran", history)
+        + _paragraph(f"Paket {label} kamu di NARAtive berakhir {when}, tepatnya pada {end} (WIB).")
+        + _rows([("Paket", label), ("Berakhir pada", end)])
+        + _paragraph(consequence)
+        + _button("Lihat paket", page),
     )
-    return Email(
-        f"Selesaikan pembayaran NARAtive {tx.order_id}",
-        _text(*lines),
-        _page("Selesaikan pembayaran NARAtive", f"Total {money(tx.amount)} ke VA {bank} {tx.va_number}.", html_blocks),
+    return Email(subject, text, html)
+
+
+def subscription_expired(user: User) -> Email:
+    label = PLAN_LABEL[user.tier]
+    end = wib_date(user.tier_expires_at)
+    page = site_url("/berlangganan")
+    subject = f"Paket {label} NARAtive-mu sudah habis, akunmu kembali ke Standard"
+    consequence = "Akunmu sekarang kembali ke paket Standard dengan batas Standard. E-book dan hasil analisis yang sudah ada tidak dihapus."
+    text = _text(
+        f"Halo {user.name},",
+        f"Paket {label} kamu di NARAtive berakhir pada {end} (WIB).",
+        consequence,
+        f"Perpanjang paket: {page}",
     )
+    html = _page(
+        subject,
+        f"Paket {label} kamu sudah berakhir.",
+        _title("Paketmu sudah berakhir")
+        + _paragraph(f"Halo {user.name},")
+        + _paragraph(f"Paket {label} kamu di NARAtive berakhir pada {end} (WIB).")
+        + _rows([("Paket", label), ("Berakhir pada", end), ("Akun sekarang", "Standard")])
+        + _paragraph(consequence)
+        + _button("Perpanjang paket", page),
+    )
+    return Email(subject, text, html)
+
+
+def account_suspended(name: str, reason: str) -> Email:
+    subject = "Akunmu di NARAtive ditangguhkan"
+    text = _text(
+        f"Halo {name},",
+        "Akunmu di NARAtive ditangguhkan oleh pengelola, sehingga kamu tidak bisa masuk untuk sementara.",
+        f"Alasan: {reason}",
+        "Jika kamu merasa ini keliru, hubungi pengelola NARAtive.",
+    )
+    html = _page(
+        subject,
+        "Akunmu ditangguhkan oleh pengelola.",
+        _title("Akunmu ditangguhkan")
+        + _paragraph(f"Halo {name},")
+        + _paragraph("Akunmu di NARAtive ditangguhkan oleh pengelola, sehingga kamu tidak bisa masuk untuk sementara.")
+        + _rows([("Alasan", reason)])
+        + _paragraph("Jika kamu merasa ini keliru, hubungi pengelola NARAtive.", muted=True),
+    )
+    return Email(subject, text, html)
+
+
+def account_reactivated(name: str) -> Email:
+    subject = "Akunmu di NARAtive aktif kembali"
+    text = _text(f"Halo {name},", "Akunmu di NARAtive sudah diaktifkan kembali. Kamu bisa masuk seperti biasa.")
+    html = _page(
+        subject,
+        "Akunmu sudah aktif kembali.",
+        _title("Akunmu aktif kembali")
+        + _paragraph(f"Halo {name},")
+        + _paragraph("Akunmu di NARAtive sudah diaktifkan kembali. Kamu bisa masuk seperti biasa."),
+    )
+    return Email(subject, text, html)
 
 
 def invoice(user: User, tx: Transaction) -> Email:
