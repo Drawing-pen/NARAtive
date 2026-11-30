@@ -146,7 +146,7 @@ class TestUpdate:
             f"/collections/{series['id']}", json={"name": "Baru", "document_ids": ids([books[2], books[0], books[1]])}, headers=auth(owner),
         )
         assert res.status_code == 200
-        assert res.json() == {"id": series["id"], "name": "Baru", "document_ids": ids([books[2], books[0], books[1]])}
+        assert res.json() == {"id": series["id"], "name": "Baru", "document_ids": ids([books[2], books[0], books[1]]), "rating": None, "age_range": None}
 
     def test_books_left_out_are_released(self, client, db, auth, owner, books):
         series = create(client, auth, owner, "Seri", books[:3]).json()

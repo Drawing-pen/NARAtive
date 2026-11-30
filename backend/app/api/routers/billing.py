@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import BillingOverview, CheckoutIn, InvoiceOut, SimulatePayIn, TransactionOut, UsageOut
 from app.core.config import settings
-from app.core.plans import BANKS, LIMITS, PAY_PER_CHECK_MAX, PAY_PER_CHECK_PRICE, PERIOD_DAYS, UPGRADE_PRICE, VA_TTL_HOURS
+from app.core.plans import BANKS, LIMITS, PAY_PER_CHECK_MAX, PAY_PER_CHECK_PRICE, PERIOD_DAYS, UPGRADE_PRICE, VA_TTL_MINUTES
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.db.models import Transaction, User
@@ -87,7 +87,7 @@ def checkout(response: Response, body: CheckoutIn, user: User = Depends(get_curr
     tx = Transaction(
         user_id=user.id, order_id=order_id, kind=body.kind, plan=body.plan if body.kind == "upgrade" else None,
         quantity=quantity, amount=amount, bank=body.bank, provider=payments.provider(),
-        status="pending", created_at=now, expires_at=now + timedelta(hours=VA_TTL_HOURS),
+        status="pending", created_at=now, expires_at=now + timedelta(minutes=VA_TTL_MINUTES),
     )
     try:
         if body.bank is None:

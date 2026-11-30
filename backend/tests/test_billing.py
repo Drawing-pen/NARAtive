@@ -110,7 +110,7 @@ class TestCheckout:
         assert (body["bank"], body["provider"], body["status"], body["paid_at"]) == ("bca", "simulated", "pending", None)
         assert re.fullmatch(r"\d{16}", body["va_number"])
         lifetime = datetime.fromisoformat(body["expires_at"]) - datetime.fromisoformat(body["created_at"])
-        assert timedelta(hours=23, minutes=59) < lifetime < timedelta(hours=24, minutes=1)
+        assert timedelta(minutes=14, seconds=59) < lifetime < timedelta(minutes=15, seconds=1)
 
     @pytest.mark.parametrize("bank, prefix", [("bca", "39358"), ("bni", "8810"), ("bri", "26215"), ("permata", "8528")])
     def test_each_bank_has_its_own_number_prefix(self, client, auth, make_user, bank, prefix):
@@ -406,7 +406,7 @@ class TestMidtransCheckout:
         assert path == "/v2/charge"
         assert sent["payment_type"] == "bank_transfer" and sent["bank_transfer"] == {"bank": "bca"}
         assert sent["transaction_details"] == {"order_id": body["order_id"], "gross_amount": 59000}
-        assert sent["custom_expiry"] == {"expiry_duration": 24, "unit": "hour"}
+        assert sent["custom_expiry"] == {"expiry_duration": 15, "unit": "minute"}
 
     def test_permata_uses_its_own_field(self, client, auth, make_user, monkeypatch):
         self.gateway(monkeypatch, {"status_code": "201", "permata_va_number": "8528000011112222"})

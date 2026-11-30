@@ -1,13 +1,16 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.routers.images import _picture
 from app.api.schemas import ChapterOut, CharactersOut, CollectionIn, CollectionOut, RelevanceIn, RelevanceOut, WholeBookOut, WholeCharactersMergeOut, WholeSummaryOut
-from app.core.security import get_current_user, require_tier
+from app.core.security import get_current_user, has_tier, require_tier
 from app.db.database import get_db
 from app.db.models import Collection, Document, User
 from app.services import collection_relevance
+from app.services import rating as rating_service
 from app.services import collections as service
 from app.services import whole_book, whole_characters, whole_summary
 
@@ -21,8 +24,19 @@ def _own_collection(db: Session, user: User, collection_id: int) -> Collection:
     return col
 
 
-def _out(db: Session, col: Collection) -> CollectionOut:
-    return CollectionOut(id=col.id, name=col.name, document_ids=service.member_ids(db, col.id))
+def _card_rating(db: Session, user: User, col: Collection) -> tuple[str | None, str | None]:
+    if not has_tier(user, "high"):
+        return None, None
+    docs = list(db.scalars(select(Document).where(Document.collection_id == col.id)))
+    if not docs or any(d.status != "done" for d in docs):
+        return None, None
+    merged = rating_service.combined(db, [d.id for d in docs])
+    return merged["rating"], merged["age_range"]
+
+
+def _out(db: Session, col: Collection, user: User) -> CollectionOut:
+    rating, age = _card_rating(db, user, col)
+    return CollectionOut(id=col.id, name=col.name, document_ids=service.member_ids(db, col.id), rating=rating, age_range=age)
 
 
 def _set_members(db: Session, user: User, col: Collection, ids: list[int]) -> None:
@@ -44,12 +58,26 @@ def list_collections(user: User = Depends(get_current_user), db: Session = Depen
     cols = db.scalars(
         select(Collection).where(Collection.user_id == user.id).order_by(Collection.created_at.desc(), Collection.id.desc())
     ).all()
-    return [_out(db, c) for c in cols]
+    return [_out(db, c, user) for c in cols]
 
 
 @router.get("/{collection_id}/whole", response_model=WholeBookOut)
 def whole(collection_id: int, user: User = Depends(require_tier("high")), db: Session = Depends(get_db)):
     return whole_book.build(db, _own_collection(db, user, collection_id))
+
+
+@router.get("/{collection_id}/whole/export")
+def whole_export(collection_id: int, user: User = Depends(require_tier("high")), db: Session = Depends(get_db)):
+    col = _own_collection(db, user, collection_id)
+    try:
+        pdf = whole_book.export_pdf(db, col)
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger("uvicorn.error").exception("Gagal menyusun PDF Buku Utuh %s", collection_id)
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Gagal menyusun PDF. Coba lagi.")
+    safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in col.name).strip()[:80] or "hasil"
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="NARAtive - {safe}.pdf"'})
 
 
 @router.get("/{collection_id}/whole/characters", response_model=CharactersOut)
@@ -133,7 +161,7 @@ def create_collection(body: CollectionIn, user: User = Depends(get_current_user)
     db.flush()
     service.prune_empty(db, user.id)
     db.commit()
-    return _out(db, col)
+    return _out(db, col, user)
 
 
 @router.put("/{collection_id}", response_model=CollectionOut)
@@ -144,7 +172,7 @@ def update_collection(collection_id: int, body: CollectionIn, user: User = Depen
     db.flush()
     service.prune_empty(db, user.id)
     db.commit()
-    return _out(db, col)
+    return _out(db, col, user)
 
 
 @router.delete("/{collection_id}", status_code=status.HTTP_204_NO_CONTENT)

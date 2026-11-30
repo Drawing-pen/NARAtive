@@ -20,4 +20,4 @@ PERIOD_DAYS = 30
 PAY_PER_CHECK_PRICE = 5_000
 PAY_PER_CHECK_MAX = 10
 BANKS = ("bca", "bni", "bri", "permata")
-VA_TTL_HOURS = 24
+VA_TTL_MINUTES = 15

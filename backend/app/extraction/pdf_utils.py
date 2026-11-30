@@ -22,7 +22,7 @@ HEADING = re.compile(
 )
 
 STANDALONE = re.compile(
-    r"^(prolog|prologue|epilog|epilogue|pendahuluan|penutup|interlude|intermezzo|kata pengantar|contents|table of contents|daftar isi|about the author|tentang penulis|acknowledg(?:e)?ments?|ucapan terima kasih|also by\b|books by\b|if you enjoyed)\b.{0,40}$",
+    r"^(prolog|prologue|epilog|epilogue|pendahuluan|penutup|interlude|intermezzo|kata pengantar|contents|table of contents|daftar isi|about the author|tentang penulis|acknowledg(?:e)?ments?|ucapan terima kasih|also by\b|books by\b|if you enjoyed)\b.{0,40}(?<![.,;])$",
     re.IGNORECASE,
 )
 
@@ -57,6 +57,34 @@ _WORD6 = re.compile(r"[A-Za-z]{6,}")
 _SHORT_OK = set("of in on to at by or an as if it is he we me my so up us do go no be am".split())
 
 
+def _segment_many(w: str) -> list[str] | None:
+    low = w.lower()
+    n = len(low)
+    best: list[tuple[float, list[int]] | None] = [None] * (n + 1)
+    best[0] = (99.0, [])
+    for end in range(1, n + 1):
+        for start in range(max(0, end - 14), end):
+            if best[start] is None:
+                continue
+            piece = low[start:end]
+            if len(piece) < 2 or (len(piece) < 3 and piece not in _SHORT_OK):
+                continue
+            z = _zipf(piece)
+            if z < 3.3:
+                continue
+            score = min(best[start][0], z)
+            cuts = best[start][1] + [end]
+            if best[end] is None or (score, -len(cuts)) > (best[end][0], -len(best[end][1])):
+                best[end] = (score, cuts)
+    if best[n] is None or not 3 <= len(best[n][1]) <= 4:
+        return None
+    cuts, prev, out = best[n][1], 0, []
+    for c in cuts:
+        out.append(w[prev:c])
+        prev = c
+    return out
+
+
 def _unglue_word(m: re.Match) -> str:
     w = m.group(0)
     try:
@@ -70,7 +98,13 @@ def _unglue_word(m: re.Match) -> str:
             za, zb = _zipf(a), _zipf(b)
             if min(za, zb) >= 3.5 and (best is None or min(za, zb) > best[0]):
                 best = (min(za, zb), i)
-        return w[:best[1]] + " " + w[best[1]:] if best else w
+        if best:
+            return w[:best[1]] + " " + w[best[1]:]
+        if len(w) >= 10:
+            parts = _segment_many(w)
+            if parts:
+                return " ".join(parts)
+        return w
     except Exception:   
         return w
 
@@ -171,6 +205,67 @@ def _margin_numbers(page, d=None) -> set[str]:
                 if raw and (not text or PAGE_NUMBER.match(text)):
                     out.add(raw)
     return out
+
+
+_LEAD = re.compile(r"^(?P<q>['`‘’]?)(?P<w>[a-z]{2,})\b")
+_LONE_CAPITAL = re.compile(r"^[B-HJ-NP-Z]\s+(?=\S{2,})")
+_STRAY_WINDOW = 900
+_COMMON_CAP = 50
+
+
+def _letter_from_lexicon(w: str, quoted: bool, lex: Counter, low: Counter) -> str | None:
+    ranked = sorted(((lex.get(c + w, 0), c) for c in string.ascii_uppercase), reverse=True)
+    (n1, c1), (n2, _) = ranked[0], ranked[1]
+    if n1 >= 3 and n1 >= 3 * max(n2, 1) and low.get(w, 0) <= 2:
+        return c1
+    try:
+        base = _zipf(w)
+        scored = sorted(((_zipf(c + w), c) for c in string.ascii_uppercase), reverse=True)
+    except Exception:
+        return None
+    (best, letter), second = scored[0], scored[1][0]
+    if best >= 3.0 and best >= second + 0.7 and (quoted or base < 2.0 or best >= base + 1.0):
+        return letter
+    return None
+
+
+def fix_chapter_start(text: str, lex: Counter | None = None, low: Counter | None = None) -> str:
+    lex = lex if lex is not None else Counter()
+    low = low if low is not None else Counter()
+    text = _LONE_CAPITAL.sub("", text, count=1)
+    m = _LEAD.match(text)
+    if not m:
+        return text
+    w, quoted = m.group("w"), bool(m.group("q"))
+    rest = text[m.end():]
+    window = rest[:_STRAY_WINDOW]
+    votes: Counter = Counter()
+    for tm in re.finditer(rf"\b([A-Z])([a-z]{{1,{len(w) - 1}}})(?![a-z])", window):
+        tail = tm.group(2)
+        if w.startswith(tail) and lex.get(tm.group(0), 0) < _COMMON_CAP:
+            votes[tm.group(1)] += 1
+    letter = None
+    top = votes.most_common(2)
+    if top and (len(top) == 1 or top[0][1] > top[1][1]):
+        letter = top[0][0]
+    if letter is None:
+        letter = _letter_from_lexicon(w, quoted, lex, low)
+    if letter is None:
+        return text
+
+    def drop(tm: re.Match) -> str:
+        tail = tm.group(1)
+        if w.startswith(tail) and len(tail) < len(w) and lex.get(letter + tail, 0) < _COMMON_CAP:
+            return ""
+        return tm.group(0)
+
+    cleaned = re.sub(rf"\b{letter}([a-z]{{1,{len(w) - 1}}})(?![a-z])", drop, rest[:_STRAY_WINDOW])
+    return letter + w + re.sub(r"[ ]{2,}", " ", cleaned) + rest[_STRAY_WINDOW:]
+
+
+def _plausible_subtitle(line: str) -> bool:
+    s = line.strip()
+    return len(s) >= 3 and (s[0].isupper() or s[0].isdigit()) and not re.search(r"[\"“”]", s)
 
 
 def _merge_letter_lines(lines: list[str]) -> list[str]:
@@ -321,9 +416,13 @@ def split_chapters(text: str, min_chars: int = 20, extra: set[str] | None = None
     found: list[tuple[int, str]] = []   
     last_heading_at = -1 
     in_toc = False
+    lex: Counter = Counter(re.findall(r"\b[A-Z][a-z]+\b", text))
+    low: Counter = Counter(re.findall(r"\b[a-z]{2,}\b", text))
 
     def flush(buf: list[str]):
         merged = clean_text(restore_dropcap(" ".join(buf).lstrip()))
+        if titles and last_heading_at == len(found):
+            merged = fix_chapter_start(merged, lex, low)
         if len(merged) >= min_chars:
             for chunk in _chunk_long(merged):
                 found.append((len(titles), chunk))
@@ -355,7 +454,7 @@ def split_chapters(text: str, min_chars: int = 20, extra: set[str] | None = None
             nxt_is_heading = i < len(lines) and (HEADING.match(lines[i]) or STANDALONE.match(lines[i]))
             after = lines[i + 1] if i + 1 < len(lines) else ""
             nxt_is_body = i < len(lines) and (after[:1].islower() or len(lines[i].split()) > 6)
-            if m and HEADING.match(title) and not m.group(3).strip() and i < len(lines) and not nxt_is_heading and not nxt_is_body and len(lines[i]) <= 60 and not lines[i].endswith((".", ",", ";")):
+            if m and HEADING.match(title) and not m.group(3).strip() and i < len(lines) and not nxt_is_heading and not nxt_is_body and len(lines[i]) <= 60 and not lines[i].endswith((".", ",", ";")) and _plausible_subtitle(lines[i]):
                 title += " \u2014 " + lines[i]
                 i += 1
             title = clean_text(title) or f"Bab {len(titles) + 1}"   

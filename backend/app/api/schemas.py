@@ -261,6 +261,8 @@ class CollectionOut(BaseModel):
     id: int
     name: str
     document_ids: list[int]
+    rating: str | None = None
+    age_range: str | None = None
 
 
 class WholePartOut(BaseModel):

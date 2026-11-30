@@ -1,10 +1,13 @@
+from types import SimpleNamespace
+
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import Chapter, Collection, Document
+from app.db.models import Chapter, Collection, Document, Paragraph
 from app.ml.analyzer import AGE_RANGES
 from app.services import rating as rating_service
+from app.services.export import build_pdf
 
 NOT_DONE = "Buku Utuh bisa disusun setelah semua bagian selesai dianalisis. Belum selesai: "
 
@@ -46,3 +49,31 @@ def build(db: Session, col: Collection) -> dict:
         "note": merged["note"], "adult_percent": merged["adult_percent"], "heaviness": _heaviness(parts),
         "parts": [_part(n, p) for n, p in enumerate(parts, start=1)],
     }
+
+
+def export_pdf(db: Session, col: Collection) -> bytes:
+    """PDF Buku Utuh (R55): hasil gabungan dan semua bab bagian berurutan, memakai penyusun PDF satu buku."""
+    from app.ml.analyzer import THRESHOLDS
+
+    data = build(db, col)
+    parts = list(db.scalars(select(Document).where(Document.collection_id == col.id).order_by(Document.position, Document.id)))
+    chapters, paragraphs, number = [], [], 0
+    for part in parts:
+        mapping = {}
+        for chapter in db.scalars(select(Chapter).where(Chapter.document_id == part.id).order_by(Chapter.number)):
+            number += 1
+            mapping[chapter.number] = number
+            chapters.append(SimpleNamespace(number=number, title=f"{part.title}: {chapter.title}", summary=getattr(chapter, "summary", None)))
+        for par in db.scalars(select(Paragraph).where(Paragraph.document_id == part.id).order_by(Paragraph.idx)):
+            paragraphs.append(SimpleNamespace(
+                chapter_no=mapping.get(par.chapter_no, par.chapter_no), text=par.text,
+                profanity=par.profanity, sexual=par.sexual, violence=par.violence,
+            ))
+    dims = {d["key"]: d["percent"] for d in data["dimensions"]}
+    summary = col.summary if col.summary_status == "done" and col.summary else None
+    doc = SimpleNamespace(
+        title=col.name, page_count=data["page_count"], rating=data["rating"], age_range=data["age_range"],
+        pct_adult=data["adult_percent"], heaviness=data["heaviness"], pct_profanity=dims.get("profanity", 0),
+        pct_sexual=dims.get("sexual", 0), pct_violence=dims.get("violence", 0), summary=summary,
+    )
+    return build_pdf(doc, chapters, paragraphs, THRESHOLDS)

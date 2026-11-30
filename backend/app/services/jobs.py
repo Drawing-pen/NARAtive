@@ -56,10 +56,10 @@ def process(doc_id: int) -> None:
         doc.status, doc.analyzed_at, doc.analysis_progress = "done", datetime.utcnow(), 100
         db.commit()
         owner = db.get(User, doc.user_id)
-        if owner is not None and has_tier(owner, "middle") and character_ai.available():
-            characters.run(doc_id)
         if owner is not None and has_tier(owner, "middle") and configured():
             _start_summary(db, doc_id)
+        if owner is not None and has_tier(owner, "middle") and character_ai.available():
+            characters.run(doc_id)
     except Exception as e:
         log.exception("Analisis dokumen %s gagal", doc_id)
         db.rollback()

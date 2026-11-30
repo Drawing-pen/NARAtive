@@ -9,7 +9,7 @@ import urllib.request
 from urllib.parse import urlparse
 
 from app.core.config import settings
-from app.core.plans import VA_TTL_HOURS
+from app.core.plans import VA_TTL_MINUTES
 
 log = logging.getLogger("uvicorn.error")
 
@@ -81,7 +81,7 @@ def create_va(order_id: str, amount: int, bank: str) -> str:
         "payment_type": "bank_transfer",
         "transaction_details": {"order_id": order_id, "gross_amount": amount},
         "bank_transfer": {"bank": bank},
-        "custom_expiry": {"expiry_duration": VA_TTL_HOURS, "unit": "hour"},
+        "custom_expiry": {"expiry_duration": VA_TTL_MINUTES, "unit": "minute"},
     })
     if str(data.get("status_code")) not in ("200", "201"):
         raise PaymentError(data.get("status_message") or "Gagal membuat Virtual Account.")
@@ -103,7 +103,7 @@ def create_snap(order_id: str, amount: int, item_name: str, quantity: int = 1) -
     data = _call("/snap/v1/transactions", {
         "transaction_details": {"order_id": order_id, "gross_amount": amount},
         "item_details": [{"id": "item-1", "price": amount // quantity, "quantity": quantity, "name": item_name}],
-        "expiry": {"unit": "hour", "duration": VA_TTL_HOURS},
+        "expiry": {"unit": "minute", "duration": VA_TTL_MINUTES},
     }, base=snap_base())
     token = data.get("token")
     if not token:

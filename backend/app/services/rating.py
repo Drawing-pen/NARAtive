@@ -32,13 +32,13 @@ def breakdown(db: Session, doc: Document) -> dict:
 
 def _describe(total: int, hits: dict) -> dict:
     pct = {d: round(100 * hits[d] / max(total, 1), 1) for d in ORDER}
-    rating = rate(pct, hits)
+    rating = rate(pct, hits, total)
     return {
         "rating": rating,
         "age_range": AGE_RANGES[rating],
         "dimensions": [
             {"key": d, "label": DIMENSION_LABEL[d], "percent": pct[d], "paragraphs": hits[d], "threshold": THRESHOLDS[d]} for d in ORDER
         ],
-        "reasons": explain(pct, hits),
+        "reasons": explain(pct, hits, total),
         "note": NOTE,
     }

@@ -36,10 +36,31 @@ class TestAutomaticSummary:
         assert ("summary", doc.id) in calls
         assert reload(db, doc.id).summary_status == "running"
 
-    def test_characters_run_first_then_the_summary_starts(self, db, make_user, make_doc, calls):
+    def test_the_summary_starts_before_the_slower_character_detection_so_it_does_not_wait_for_it(self, db, make_user, make_doc, calls):
         doc = make_doc(make_user("middle", expires_at=datetime.utcnow() + timedelta(days=10)))
         jobs.process(doc.id)
-        assert calls == [("characters", doc.id), ("summary", doc.id)]
+        assert calls == [("summary", doc.id), ("characters", doc.id)]
+
+    def test_the_summary_is_already_marked_as_running_while_characters_are_detected(self, db, make_user, make_doc, calls, monkeypatch):
+        seen = []
+
+        def watch(doc_id):
+            db.expire_all()
+            seen.append(db.get(models.Document, doc_id).summary_status)
+
+        monkeypatch.setattr(characters, "run", watch)
+        doc = make_doc(make_user("middle", expires_at=datetime.utcnow() + timedelta(days=10)))
+        jobs.process(doc.id)
+        assert seen == ["running"]
+
+    def test_a_failing_character_detection_does_not_stop_the_summary_that_already_started(self, db, make_user, make_doc, calls, monkeypatch):
+        def broken(doc_id):
+            raise RuntimeError("tokoh gagal")
+
+        monkeypatch.setattr(characters, "run", broken)
+        doc = make_doc(make_user("middle", expires_at=datetime.utcnow() + timedelta(days=10)))
+        jobs.process(doc.id)
+        assert ("summary", doc.id) in calls
 
     def test_standard_accounts_get_neither(self, db, make_user, make_doc, calls):
         doc = make_doc(make_user("free"))

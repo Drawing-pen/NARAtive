@@ -60,7 +60,7 @@ class TestCreateSnap:
         body = call["body"]
         assert body["transaction_details"] == {"order_id": "NAR-1-abc", "gross_amount": 29000}
         assert body["item_details"] == [{"id": "item-1", "price": 29000, "quantity": 1, "name": "Paket Middle (30 hari)"}]
-        assert body["expiry"] == {"unit": "hour", "duration": 24}
+        assert body["expiry"] == {"unit": "minute", "duration": 15}
 
     def test_the_item_lines_add_up_to_the_amount(self, midtrans):
         payments.create_snap("NAR-1-abc", 15000, "Analisis tambahan (pay-per-check)", quantity=3)
@@ -154,10 +154,10 @@ class TestCheckoutWithoutBank:
         assert body["amount"] == 29000 and body["kind"] == "upgrade" and body["plan"] == "middle"
         assert db.query(models.Transaction).count() == 1
 
-    def test_the_payment_lasts_twenty_four_hours(self, client, db, auth, user):
+    def test_the_payment_lasts_fifteen_minutes(self, client, db, auth, user):
         body = snap_checkout(client, auth, user).json()
         left = datetime.fromisoformat(body["expires_at"]) - datetime.fromisoformat(body["created_at"])
-        assert left == timedelta(hours=24)
+        assert left == timedelta(minutes=15)
 
     def test_no_payment_instructions_email_is_sent(self, client, auth, user, outbox):
         snap_checkout(client, auth, user)
