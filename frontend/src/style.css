@@ -22,8 +22,10 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
   body {
+    overflow-x: clip;
     @apply bg-paper font-sans text-ink antialiased;
     background-image:
       radial-gradient(48rem 26rem at -8% -6%, rgb(133 132 189 / 0.14), transparent 62%),

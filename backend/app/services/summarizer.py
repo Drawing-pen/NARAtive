@@ -6,6 +6,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from typing import NamedTuple
 
 from app.core.config import settings
 from app.db.database import SessionLocal
@@ -132,8 +133,12 @@ def router_active() -> bool:
     return all(v.strip() for v in (settings.router_base_url, settings.router_api_key, settings.router_model))
 
 
+def openai_active() -> bool:
+    return all(v.strip() for v in (settings.openai_base_url, settings.openai_api_key, settings.openai_model))
+
+
 def configured() -> bool:
-    return router_active() or gemini_active()
+    return router_active() or openai_active() or gemini_active()
 
 
 def _note(purpose: str, model: str, outcome: str, started: float, detail: str = "", provider: str = "Gemini") -> None:
@@ -161,10 +166,33 @@ def _lower_types(node):
     return node
 
 
-def _router_generate(prompt: str, system: str, schema: dict | None, temperature: float, max_tokens: int, purpose: str, images: list[bytes] | None = None) -> str:
-    key = settings.router_api_key.strip()
-    model = settings.router_model.strip()
-    payload = {"model": model, "stream": False, "temperature": temperature, "max_tokens": max_tokens}
+class _Provider(NamedTuple):
+    label: str
+    base_url: str
+    key: str
+    model: str
+    timeout: float
+    openai: bool
+
+
+def _router_provider() -> _Provider:
+    return _Provider("9router", settings.router_base_url, settings.router_api_key.strip(), settings.router_model.strip(), settings.router_timeout, False)
+
+
+def _openai_provider() -> _Provider:
+    return _Provider("OpenAI", settings.openai_base_url, settings.openai_api_key.strip(), settings.openai_model.strip(), settings.openai_timeout, True)
+
+
+def _router_generate(prompt: str, system: str, schema: dict | None, temperature: float, max_tokens: int, purpose: str, images: list[bytes] | None = None,
+                     provider: _Provider | None = None) -> str:
+    provider = provider or _router_provider()
+    name, key, model = provider.label, provider.key, provider.model
+    payload = {"model": model, "stream": False}
+    if provider.openai:
+        # Model OpenAI terbaru menolak max_tokens dan suhu selain bawaan; token keluaran juga dipakai untuk penalaran
+        payload["max_completion_tokens"] = max(max_tokens, settings.openai_min_output_tokens)
+    else:
+        payload.update({"temperature": temperature, "max_tokens": max_tokens})
     if schema:
         system += ("\n\nKeluarkan HANYA satu objek JSON valid (tanpa pagar kode atau teks lain) yang sesuai skema berikut:\n"
                    + json.dumps(_lower_types(schema), ensure_ascii=False))
@@ -176,25 +204,25 @@ def _router_generate(prompt: str, system: str, schema: dict | None, temperature:
         ]
     payload["messages"] = [{"role": "system", "content": system}, {"role": "user", "content": content}]
     req = urllib.request.Request(
-        settings.router_base_url.strip().rstrip("/") + "/chat/completions", data=json.dumps(payload).encode("utf-8"), method="POST",
+        provider.base_url.strip().rstrip("/") + "/chat/completions", data=json.dumps(payload).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
     )
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(req, timeout=settings.router_timeout) as resp:
+        with urllib.request.urlopen(req, timeout=provider.timeout) as resp:
             data = json.load(resp)
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:300].replace(key, "***")
-        _note(purpose, model, f"galat {e.code}", started, provider="9router")
+        _note(purpose, model, f"galat {e.code}", started, provider=name)
         if e.code == 429:
-            raise _router_error(QuotaError, f"9router membatasi permintaan (429): {detail}", True)
-        raise _router_error(SummaryError, f"9router menolak permintaan ({e.code}): {detail}", True)
+            raise _router_error(QuotaError, f"{name} membatasi permintaan (429): {detail}", True)
+        raise _router_error(SummaryError, f"{name} menolak permintaan ({e.code}): {detail}", True)
     except (urllib.error.URLError, OSError) as e:
-        _note(purpose, model, "jaringan gagal", started, provider="9router")
-        raise _router_error(SummaryError, f"Tidak bisa menghubungi 9router: {e}".replace(key, "***"), True, retry=True)
+        _note(purpose, model, "jaringan gagal", started, provider=name)
+        raise _router_error(SummaryError, f"Tidak bisa menghubungi {name}: {e}".replace(key, "***"), True, retry=True)
     except ValueError:
-        _note(purpose, model, "balasan rusak", started, provider="9router")
-        raise _router_error(SummaryError, "Balasan 9router tidak dapat dibaca.", True, retry=True)
+        _note(purpose, model, "balasan rusak", started, provider=name)
+        raise _router_error(SummaryError, f"Balasan {name} tidak dapat dibaca.", True, retry=True)
     choices = data.get("choices") or []
     choice = choices[0] if choices else {}
     content = (choice.get("message") or {}).get("content") or ""
@@ -203,32 +231,40 @@ def _router_generate(prompt: str, system: str, schema: dict | None, temperature:
     text = content.strip()
     reason = choice.get("finish_reason") or "kosong"
     if not text:
-        _note(purpose, model, f"tanpa teks ({reason})", started, provider="9router")
+        _note(purpose, model, f"tanpa teks ({reason})", started, provider=name)
         if reason == "content_filter":
-            raise _router_error(SafetyBlock, "9router menahan teks karena kebijakan keamanan (content_filter).", False)
-        raise _router_error(SummaryError, f"9router tidak mengembalikan teks ({reason}).", False, retry=True)
+            raise _router_error(SafetyBlock, f"{name} menahan teks karena kebijakan keamanan (content_filter).", False)
+        raise _router_error(SummaryError, f"{name} tidak mengembalikan teks ({reason}).", False, retry=True)
     if schema:
         fenced = _FENCE.match(text)
         text = fenced.group(1) if fenced else text
         try:
             json.loads(text)
         except ValueError:
-            _note(purpose, model, "bukan JSON", started, provider="9router")
-            raise _router_error(SummaryError, "Jawaban 9router bukan JSON yang sah.", False, retry=True)
+            _note(purpose, model, "bukan JSON", started, provider=name)
+            raise _router_error(SummaryError, f"Jawaban {name} bukan JSON yang sah.", False, retry=True)
     usage = data.get("usage") or {}
-    _note(purpose, model, "ok", started, f" | token masuk={usage.get('prompt_tokens', '?')} keluar={usage.get('completion_tokens', '?')}", provider="9router")
+    _note(purpose, model, "ok", started, f" | token masuk={usage.get('prompt_tokens', '?')} keluar={usage.get('completion_tokens', '?')}", provider=name)
     return text
 
 
-def _router_attempt(prompt: str, system: str, schema: dict | None, temperature: float, max_tokens: int, purpose: str, images: list[bytes] | None = None) -> str:
+def _router_attempt(prompt: str, system: str, schema: dict | None, temperature: float, max_tokens: int, purpose: str, images: list[bytes] | None = None,
+                    provider: _Provider | None = None) -> str:
+    provider = provider or _router_provider()
     try:
-        return _router_generate(prompt, system, schema, temperature, max_tokens, purpose, images)
+        return _router_generate(prompt, system, schema, temperature, max_tokens, purpose, images, provider)
     except SummaryError as e:
         if not getattr(e, "retry", False):
             raise
-        log.warning("9router gagal sementara (%s), mengulang sekali.", e)
+        log.warning("%s gagal sementara (%s), mengulang sekali.", provider.label, e)
         time.sleep(ROUTER_RETRY_WAIT)
-        return _router_generate(prompt, system, schema, temperature, max_tokens, purpose, images)
+        return _router_generate(prompt, system, schema, temperature, max_tokens, purpose, images, provider)
+
+
+def _next_after(name: str) -> str:
+    if name == "9router" and openai_active():
+        return ", memakai OpenAI."
+    return ", memakai Gemini." if gemini_active() else "."
 
 
 def _generate(prompt: str, system: str = SYSTEM, schema: dict | None = None, temperature: float = 0.3, max_tokens: int = 2048,
@@ -245,7 +281,13 @@ def _generate(prompt: str, system: str = SYSTEM, schema: dict | None = None, tem
                 failure = e
                 if getattr(e, "hold", True):
                     _router_blocked_until = time.monotonic() + ROUTER_COOLDOWN
-                log.warning("9router gagal (%s)%s", e, ", memakai Gemini." if gemini_active() else ".")
+                log.warning("9router gagal (%s)%s", e, _next_after("9router"))
+    if openai_active():
+        try:
+            return _router_attempt(prompt, system, schema, temperature, max_tokens, purpose, images, _openai_provider())
+        except SummaryError as e:
+            failure = e
+            log.warning("OpenAI gagal (%s)%s", e, _next_after("OpenAI"))
     if failure is not None and not gemini_active():
         raise failure
     return _generate_gemini(prompt, system, schema, temperature, max_tokens, prefer, purpose, images)

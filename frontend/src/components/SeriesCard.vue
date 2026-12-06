@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import RatingBadge from '@/components/RatingBadge.vue'
 
 const props = defineProps({
   group: { type: Object, required: true },    // { id, name, books: [dokumen berurutan] }
@@ -33,6 +34,10 @@ const failed = computed(() => props.group.books.filter((d) => d.status === 'fail
             <template v-if="busy">{{ busy }} buku sedang diproses</template>
             <template v-else-if="failed">{{ failed }} buku gagal dianalisis</template>
             <template v-else>Semua buku selesai dianalisis</template>
+          </p>
+          <p v-if="group.rating" data-test="series-rating" class="flex flex-wrap items-center gap-2 pt-1">
+            <RatingBadge :rating="group.rating" />
+            <span data-test="series-age" class="text-sm font-semibold text-navy">{{ group.age_range }}</span>
           </p>
         </div>
 

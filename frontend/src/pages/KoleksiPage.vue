@@ -98,6 +98,7 @@ async function confirmDelete() {
     await api.delete(`/documents/${toDelete.value.id}`)
     docs.value = docs.value.filter((d) => d.id !== toDelete.value.id)
     toDelete.value = null
+    await loadUsage()
   } catch (e) {
     if (e.response?.status === 404) {  
       docs.value = docs.value.filter((d) => d.id !== toDelete.value.id)

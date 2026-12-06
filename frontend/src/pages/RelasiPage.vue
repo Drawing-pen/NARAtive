@@ -322,11 +322,11 @@ const summaryLabel = computed(
 
       <template v-else>
         <section class="card space-y-4 p-5 sm:p-6" aria-label="Pilih bab">
-          <div class="flex flex-wrap items-end gap-3">
-            <div class="min-w-0 flex-1 space-y-2">
-              <div class="flex items-baseline justify-between gap-3">
+          <div class="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:gap-3">
+            <div class="min-w-0 space-y-2 sm:flex-1">
+              <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                 <label for="bab" class="text-sm font-semibold text-navy">Tinjau relasi sampai</label>
-                <span class="truncate text-sm text-ink" aria-live="polite">{{ chapterLabel }}</span>
+                <span class="text-sm break-words text-ink" aria-live="polite" data-test="label-bab">{{ chapterLabel }}</span>
               </div>
               <input
                 id="bab"
@@ -345,7 +345,7 @@ const summaryLabel = computed(
                 <span>Bab {{ numbers[last] }}</span>
               </div>
             </div>
-            <div class="flex gap-2">
+            <div class="grid grid-cols-[auto_auto_1fr] gap-2 sm:flex">
               <button class="btn btn-outline" :disabled="current <= 0" aria-label="Bab sebelumnya" @click="slideTo(current - 1)">
                 <Icon icon="lucide:chevron-left" class="size-4.5" />
               </button>
@@ -370,8 +370,8 @@ const summaryLabel = computed(
           </div>
         </section>
 
-        <div class="grid items-start gap-5 lg:gap-0 lg:transition-[grid-template-columns] lg:duration-500 lg:ease-out" :class="selected ? 'lg:grid-cols-[minmax(0,1fr)_21.25rem]' : 'lg:grid-cols-[minmax(0,1fr)_0rem]'">
-          <section class="card p-3 sm:p-5">
+        <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:gap-0 lg:transition-[grid-template-columns] lg:duration-500 lg:ease-out" :class="selected ? 'lg:grid-cols-[minmax(0,1fr)_21.25rem]' : 'lg:grid-cols-[minmax(0,1fr)_0rem]'">
+          <section class="card min-w-0 p-3 sm:p-5">
             <p class="mb-2 text-center text-xs text-muted sm:hidden">Geser ke samping untuk melihat seluruh graf.</p>
             <p v-if="!edges.length" class="mb-2 text-center text-sm text-muted">Belum ada relasi terdeteksi sampai bab ini.</p>
             <div :ref="centerScroll" class="overflow-x-auto">
@@ -467,9 +467,9 @@ const summaryLabel = computed(
           </Transition>
         </div>
 
-        <section v-if="edges.length" class="space-y-3" aria-labelledby="daftar-relasi">
+        <section v-if="edges.length" class="min-w-0 space-y-3" aria-labelledby="daftar-relasi">
           <h2 id="daftar-relasi" class="text-xl font-semibold">Hubungan terdeteksi</h2>
-          <ul data-test="daftar-hubungan" class="card max-h-96 divide-y divide-line overflow-y-auto">
+          <ul data-test="daftar-hubungan" class="card max-h-96 min-w-0 divide-y divide-line overflow-x-hidden overflow-y-auto">
             <li v-for="e in listed" :key="e.key" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
               <span class="min-w-0 font-semibold text-navy">{{ byId.get(e.a)?.name }} <span class="font-normal text-muted">dan</span> {{ byId.get(e.b)?.name }}</span>
               <span class="flex items-center gap-3">

@@ -73,6 +73,7 @@ class TestEndpoints:
         monkeypatch.undo()
         monkeypatch.setattr(settings, "gemini_api_key", "")
         monkeypatch.setattr(settings, "router_api_key", "")
+        monkeypatch.setattr(settings, "openai_api_key", "")
         monkeypatch.setattr(summarizer, "start", lambda doc_id: self.started.append(doc_id))
         doc = build_book(db, middle, [("Bab 1", ["Isi."])], summary_status=None)
         res = client.post(f"/documents/{doc.id}/summary", headers=auth(middle))

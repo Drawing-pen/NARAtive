@@ -26,7 +26,7 @@ async function loadParent() {
     parent.value = null
     return
   }
-  let name = ''
+  let name
   try {
     name = (await api.get('/collections')).data.find((c) => c.id === seriesId)?.name ?? ''
   } catch {

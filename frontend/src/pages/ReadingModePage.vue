@@ -165,7 +165,7 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
           <button class="icon-btn" :aria-label="serif ? 'Ganti ke huruf tanpa serif' : 'Ganti ke huruf serif'" @click="serif = !serif; persist()">
             <Icon :icon="serif ? 'lucide:type' : 'lucide:case-sensitive'" class="size-5" />
           </button>
-          <RouterLink :to="{ name: 'sensitivity', params: { id: docId } }" class="btn btn-outline btn-sm hidden md:inline-flex" title="Atur ambang batas Safe Mode">
+          <RouterLink v-if="docId" :to="{ name: 'sensitivity', params: { id: docId } }" class="btn btn-outline btn-sm hidden md:inline-flex" title="Atur ambang batas Safe Mode">
             <Icon icon="lucide:sliders-horizontal" class="size-4" />
             Sensitivitas
           </RouterLink>

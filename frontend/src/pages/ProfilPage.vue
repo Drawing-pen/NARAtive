@@ -9,7 +9,7 @@ import PasswordField from '@/components/PasswordField.vue'
 import TierChip from '@/components/TierChip.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { summarize } from '@/lib/quota'
-import { describedBy, useFieldErrors } from '@/lib/validation'
+import { useFieldErrors } from '@/lib/validation'
 
 const route = useRoute()
 const router = useRouter()

@@ -9,6 +9,7 @@ vi.mock('@/lib/api', () => ({
 }))
 
 import SensitivitasPage from '@/pages/SensitivitasPage.vue'
+import { closeUpgrade, upgrade } from '@/lib/upgrade'
 
 const STANDARD = { profanity: null, sexual: 0.5, violence: null }
 const PROFILE = (o = {}) => ({ thresholds: STANDARD, standard: STANDARD, personal: false, editable: false, ...o })
@@ -44,7 +45,29 @@ async function open() {
 
 beforeEach(() => {
   get.mockReset()
+  closeUpgrade()
   serve()
+})
+
+describe('dialog tingkatkan paket otomatis', () => {
+  it('akun non-High langsung melihat dialog yang meminta High Tier', async () => {
+    await open()
+    expect(upgrade.open).toBe(true)
+    expect(upgrade.tier).toBe('high')
+    expect(upgrade.message).toContain('High Tier')
+  })
+
+  it('akun High tidak memicu dialog', async () => {
+    serve({ profile: PROFILE({ editable: true }) })
+    await open()
+    expect(upgrade.open).toBe(false)
+  })
+
+  it('gagal memuat profil tidak memicu dialog', async () => {
+    serve({ profileError: fail(500, 'rusak') })
+    await open()
+    expect(upgrade.open).toBe(false)
+  })
 })
 
 describe('profil sensitivitas untuk akun non-High', () => {

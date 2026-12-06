@@ -4,6 +4,7 @@ import api, { errorMessage } from '@/lib/api'
 import { DIMENSIONS, STANDARD_SAFE_MODE, STANDARD_THRESHOLDS, num } from '@/lib/content'
 import TierChip from '@/components/TierChip.vue'
 import TierLock from '@/components/TierLock.vue'
+import { showUpgrade } from '@/lib/upgrade'
 
 const props = defineProps({ id: { type: String, required: true } })
 
@@ -57,6 +58,7 @@ async function load() {
     doc.value = d.data
     profile.value = s.data
     fill(s.data.thresholds)
+    if (!s.data.editable) showUpgrade({ tier: 'high', message: 'Fitur ini khusus pengguna High Tier.' })
     if (d.data.status === 'done') paragraphs.value = (await api.get(`/documents/${props.id}/paragraphs`)).data
   } catch (e) {
     if (e.response?.status === 404) missing.value = true

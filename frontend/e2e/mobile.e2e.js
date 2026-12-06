@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { newUser, signInAndWait, uploadBook } from './utils.js'
+import { authOf, newPaid, newUser, seriesByApi, signInAndWait, tokenOf, uploadBook, uploadByApi } from './utils.js'
 
 async function noHorizontalScroll(page, path) {
   await page.goto(path)
@@ -41,5 +41,34 @@ test.describe('tampilan mobile 390 px', () => {
   test('dasbor admin tidak bergulir ke samping', async ({ page }) => {
     await signInAndWait(page, 'admin@example.com')
     await noHorizontalScroll(page, '/admin')
+  })
+
+  test('mode baca Buku Utuh tampil dan tidak bergulir ke samping', async ({ page, request }) => {
+    const email = await newPaid(request, 'high')
+    const { id } = await seriesByApi(request, authOf(await tokenOf(request, email)), 'Seri Ponsel')
+    await signInAndWait(page, email)
+    await page.goto(`/seri/${id}/baca`)
+    await expect(page.locator('[data-test="part-marker"]')).toContainText('Bagian 1 dari 2')
+    await noHorizontalScroll(page, `/seri/${id}/baca`)
+    await noHorizontalScroll(page, `/seri/${id}`)
+  })
+
+  test('relasi tokoh menampilkan graf tanpa melebarkan halaman', async ({ page, request }) => {
+    const email = await newPaid(request, 'middle')
+    const id = await uploadByApi(request, authOf(await tokenOf(request, email)), 'Relasi Ponsel')
+    const characters = ['Rana', 'Ibu', 'Dimas'].map((name, i) => ({ id: i + 1, name, biodata: 'Tokoh uji.', mention_count: 5, aliases: null, has_photo: false }))
+    const relations = [{ chapter: 1, a: 1, b: 2, type: 'family', weight: 4 }, { chapter: 1, a: 2, b: 3, type: 'friend', weight: 2 }]
+    await page.route(`**/documents/${id}/characters`, (route) =>
+      route.fulfill({
+        status: 200,
+        headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization' },
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'done', progress: null, characters, relations }),
+      }),
+    )
+    await signInAndWait(page, email)
+    await page.goto(`/buku/${id}/relasi`)
+    await expect(page.locator('svg[role="img"]').filter({ has: page.locator('line') }).first()).toBeVisible()
+    await noHorizontalScroll(page, `/buku/${id}/relasi`)
   })
 })

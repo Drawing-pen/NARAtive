@@ -13,8 +13,8 @@ primary_region = 'sin'
   OCR_LANGUAGES = 'ind+eng'
   OCR_DPI = '200'
   ROUTER_BASE_URL = 'http://narative-router-ipl26.internal:20128/v1'
-  CORS_ORIGINS = 'https://narativedef.netlify.app'
-  FRONTEND_URL = 'https://narativedef.netlify.app'
+  CORS_ORIGINS = 'https://narative.my.id,https://www.narative.my.id,https://narativedef.netlify.app'
+  FRONTEND_URL = 'https://narative.my.id'
 
 [[mounts]]
   source = 'narative_data'

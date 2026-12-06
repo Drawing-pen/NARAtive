@@ -4,6 +4,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -86,6 +87,8 @@ class Router(BaseHTTPRequestHandler):
         content = messages[-1].get("content", "")
         if isinstance(content, list):
             content = "".join(part.get("text", "") for part in content if part.get("type") == "text")
+        if '"adegan"' in system and "LAMBAT-UJI" in str(content):
+            time.sleep(20)
         reply = json.dumps(answer(system, str(content)), ensure_ascii=False) if "response_format" in payload else PLAIN
         body = json.dumps({
             "choices": [{"message": {"content": reply}, "finish_reason": "stop"}],
@@ -123,6 +126,8 @@ def build_fixtures():
     (DATA / "fixtures" / "novel.epub").write_bytes(novel)
     artikel = make_epub([chapter(1, ["ARTIKEL-ILMIAH-UJI"] * 4), chapter(2, ["ARTIKEL-ILMIAH-UJI"] * 4)])
     (DATA / "fixtures" / "artikel.epub").write_bytes(artikel)
+    (DATA / "fixtures" / "pendek.epub").write_bytes(make_epub([chapter(1, ["ADEGAN-UJI-INTIM"])]))
+    (DATA / "fixtures" / "lambat.epub").write_bytes(make_epub([chapter(1, ["LAMBAT-UJI"] * 4), chapter(2, ["LAMBAT-UJI"] * 4)]))
     pages = [f"Bab {n}\n\n" + paragraph("Cerita", n) for n in range(1, 52)]
     (DATA / "fixtures" / "panjang.pdf").write_bytes(make_pdf(pages))
     (DATA / "fixtures" / "catatan.txt").write_text("bukan buku", encoding="utf-8")

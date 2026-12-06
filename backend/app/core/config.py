@@ -6,7 +6,8 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./narative.db"
     secret_key: str = "dev-secret-ganti-di-production-minimal-32-karakter"
-    access_token_minutes: int = 60 * 24
+    access_token_minutes: int = 60 * 24 * 7
+    analysis_workers: int = 2
     upload_dir: str = "uploads"
     cors_origins: str = "http://localhost:5173"
     frontend_url: str = "http://localhost:5173"
@@ -21,6 +22,12 @@ class Settings(BaseSettings):
     router_api_key: str = ""
     router_model: str = ""
     router_timeout: float = 300.0
+    # OpenAI: cadangan pertama bila 9router gagal (R58); aktif bila kunci dan model terisi, Gemini menjadi cadangan terakhir
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_api_key: str = ""
+    openai_model: str = ""
+    openai_timeout: float = 300.0
+    openai_min_output_tokens: int = 16000
     character_parallel: int = 3
     analyzer_chunk_chars: int = 20000
     max_upload_mb: int = 10

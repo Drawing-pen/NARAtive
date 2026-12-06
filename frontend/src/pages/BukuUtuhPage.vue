@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import api, { errorMessage } from '@/lib/api'
 import { hasTier } from '@/lib/auth'
-import { RATINGS, num } from '@/lib/content'
+import { RATINGS, num, safeFileName } from '@/lib/content'
 import RatingBadge from '@/components/RatingBadge.vue'
 import TierLock from '@/components/TierLock.vue'
 
@@ -34,6 +34,33 @@ async function load() {
     else error.value = errorMessage(e, 'Gagal menyusun Buku Utuh.')
   } finally {
     loading.value = false
+  }
+}
+
+const exporting = ref(false)
+const exportError = ref('')
+async function downloadPdf() {
+  exporting.value = true
+  exportError.value = ''
+  try {
+    const res = await api.get(`/collections/${props.id}/whole/export`, { responseType: 'blob' })
+    const url = URL.createObjectURL(res.data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `NARAtive - ${safeFileName(data.value.name)}.pdf`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+  } catch (e) {
+    let msg = 'Gagal menyusun PDF. Coba lagi.'
+    if (!e.response) msg = errorMessage(e)
+    else if (e.response.data instanceof Blob) {
+      try { msg = JSON.parse(await e.response.data.text()).detail || msg } catch { /* pakai pesan bawaan */ }
+    }
+    exportError.value = msg
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -83,6 +110,13 @@ onMounted(load)
           <p data-test="totals" class="text-sm text-muted">
             {{ data.part_count }} bagian · {{ data.page_count }} halaman · {{ data.chapter_count }} bab · {{ data.paragraph_count }} paragraf
           </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <button type="button" data-test="export" class="btn btn-outline btn-sm" :disabled="exporting" @click="downloadPdf">
+            <Icon :icon="exporting ? 'lucide:loader-circle' : 'lucide:download'" class="size-4" :class="{ 'animate-spin': exporting }" />
+            {{ exporting ? 'Menyusun PDF…' : 'Unduh hasil gabungan (PDF)' }}
+          </button>
+          <p v-if="exportError" data-test="export-error" class="text-sm text-danger">{{ exportError }}</p>
         </div>
       </header>
 

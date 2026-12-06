@@ -87,14 +87,14 @@ const itemCls =
         <Icon v-if="locked" data-test="lock" icon="lucide:lock" class="size-4 shrink-0 text-muted" />
         <template v-else-if="item.min">
           <Icon v-if="needs(item)" data-test="tier-lock" icon="lucide:lock" class="size-4 shrink-0 text-muted" />
-          <TierChip data-test="tier-chip" :tier="item.min" />
+          <TierChip data-test="tier-chip" :tier="item.min" :open="!needs(item)" />
         </template>
       </RouterLink>
       <RouterLink v-if="!series" :to="{ name: 'sensitivity', params: { id } }" :class="itemCls" :title="hasTier('high') ? undefined : 'Butuh paket High'" @click="$emit('navigate')">
         <Icon icon="lucide:sliders-horizontal" class="size-5" />
         <span class="min-w-0 flex-1 truncate">Profil sensitivitas</span>
         <Icon v-if="!hasTier('high')" data-test="tier-lock" icon="lucide:lock" class="size-4 shrink-0 text-muted" />
-        <TierChip data-test="tier-chip" tier="high" />
+        <TierChip data-test="tier-chip" tier="high" :open="hasTier('high')" />
       </RouterLink>
     </nav>
 

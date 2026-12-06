@@ -34,7 +34,7 @@ def no_real_router(monkeypatch):
     """backend/.env pemilik proyek boleh berisi 9router sungguhan; tes tidak boleh menyentuhnya."""
     from app.core.config import settings
 
-    for field in ("router_base_url", "router_api_key", "router_model"):
+    for field in ("router_base_url", "router_api_key", "router_model", "openai_api_key", "openai_model"):
         monkeypatch.setattr(settings, field, "")
 
 

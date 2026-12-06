@@ -74,7 +74,7 @@ Di luar daftar use case, sudah ada juga: pendaftaran dengan verifikasi email (ko
 | Rating | Rentang usia | Syarat (persentase paragraf terdeteksi dan jumlah minimal paragraf) |
 |--------|--------------|----------------------------------------------------------------------|
 | Explicit | 21+ | seksual ≥ 3% dan ≥ 3 paragraf |
-| Mature | 17+ | kekerasan ≥ 15% dan ≥ 3 paragraf, atau seksual ≥ 1% dan ≥ 2 paragraf |
+| Mature | 17+ | kekerasan ≥ 30% dan ≥ 3 paragraf, atau seksual ≥ 1% dan ≥ 2 paragraf |
 | Teen | 13+ | kekerasan ≥ 3% dan ≥ 2 paragraf, atau seksual ≥ 0,5% dan ≥ 2 paragraf |
 | General | Semua umur | di luar syarat di atas |
 
@@ -112,7 +112,7 @@ Dibaca LLM per potongan bab (tanpa model NER), lalu digabung: nama panggilan sat
 | Layanan eksternal | 9router dan Gemini API (rangkuman, bobot cerita, tokoh dan relasi); Midtrans (pembayaran, atau mode simulasi); SMTP (email) |
 | Komunikasi | REST API, JSON |
 
-Analisis berjalan di **antrean satu pekerja** di sisi server sehingga kegagalan satu dokumen tidak menjatuhkan sistem (NRF-08), dan halaman hasil memperbarui statusnya otomatis selama dokumen belum selesai.
+Analisis berjalan di **antrean dengan dua pekerja** di sisi server (diatur lewat `ANALYSIS_WORKERS`) sehingga kegagalan satu dokumen tidak menjatuhkan sistem (NRF-08), dan halaman hasil memperbarui statusnya otomatis selama dokumen belum selesai.
 
 ## Struktur repositori
 

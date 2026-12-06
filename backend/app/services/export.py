@@ -4,7 +4,7 @@ from html import escape
 import pymupdf
 
 DIMENSIONS = (("profanity", "Bahasa kasar"), ("sexual", "Seksual"), ("violence", "Kekerasan"))
-EMOTION_NEGATIVE_NOTE = "Bobot cerita = persentase paragraf beremosi sedih, marah, atau takut (skala 0-100)."
+EMOTION_NEGATIVE_NOTE = "Bobot cerita = penilaian AI atas seberapa berat cerita untuk diikuti, rata-rata dari kerumitan konflik, berat tema, dan beban membaca (skala 0-100)."
 
 CSS = """
 body { font-family: serif; font-size: 10.5pt; line-height: 1.45; color: #1b2440; }

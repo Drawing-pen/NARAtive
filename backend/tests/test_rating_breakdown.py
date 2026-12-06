@@ -20,15 +20,15 @@ class TestExplain:
         assert reason == "Konten seksual 3,0% paragraf (3 paragraf) mencapai batas Explicit: minimal 3% dan 3 paragraf."
 
     def test_mature_by_violence(self):
-        [reason] = explain(pct(violence=15.0), hits(violence=3))
-        assert reason == "Kekerasan 15,0% paragraf (3 paragraf) mencapai batas Mature: minimal 15% dan 3 paragraf."
+        [reason] = explain(pct(violence=30.0), hits(violence=3))
+        assert reason == "Kekerasan 30,0% paragraf (3 paragraf) mencapai batas Mature: minimal 30% dan 3 paragraf."
 
     def test_mature_by_sexual(self):
         [reason] = explain(pct(sexual=1.0), hits(sexual=2))
         assert reason == "Konten seksual 1,0% paragraf (2 paragraf) mencapai batas Mature: minimal 1% dan 2 paragraf."
 
     def test_mature_by_both_lists_both(self):
-        reasons = explain(pct(sexual=1.2, violence=20.0), hits(sexual=3, violence=40))
+        reasons = explain(pct(sexual=1.2, violence=35.0), hits(sexual=3, violence=40))
         assert len(reasons) == 2 and "Kekerasan" in reasons[0] and "Konten seksual" in reasons[1]
 
     def test_teen_by_violence(self):
@@ -55,7 +55,7 @@ class TestExplain:
 
     @pytest.mark.parametrize(
         "sexual,violence,s_hits,v_hits",
-        [(3.0, 0.0, 3, 0), (2.9, 0.0, 99, 0), (1.0, 0.0, 2, 0), (0.5, 0.0, 2, 0), (0.4, 0.0, 99, 0), (0.0, 15.0, 0, 3), (0.0, 14.9, 0, 99), (0.0, 3.0, 0, 2), (0.0, 2.9, 0, 99), (0.0, 0.0, 0, 0)],
+        [(3.0, 0.0, 3, 0), (2.9, 0.0, 99, 0), (1.0, 0.0, 2, 0), (0.5, 0.0, 2, 0), (0.4, 0.0, 99, 0), (0.0, 30.0, 0, 3), (0.0, 29.9, 0, 99), (0.0, 3.0, 0, 2), (0.0, 2.9, 0, 99), (0.0, 0.0, 0, 0)],
     )
     def test_the_reason_always_names_the_level_that_rate_gives(self, sexual, violence, s_hits, v_hits):
         rating = rate(pct(sexual=sexual, violence=violence), hits(sexual=s_hits, violence=v_hits))
@@ -64,6 +64,13 @@ class TestExplain:
             assert "Tidak ada dimensi yang mencapai batas Teen" in text
         else:
             assert f"batas {rating}" in text
+
+    @pytest.mark.parametrize("violence", [3.0, 15.0, 15.6, 29.9])
+    def test_violence_below_thirty_percent_is_teen_not_mature(self, violence):
+        assert rate(pct(violence=violence), hits(violence=50)) == "Teen"
+
+    def test_violence_at_thirty_percent_is_mature(self):
+        assert rate(pct(violence=30.0), hits(violence=50)) == "Mature"
 
     def test_profanity_never_appears_in_the_reasons(self):
         reasons = explain({"sexual": 0.0, "violence": 5.0, "profanity": 80.0}, {"sexual": 0, "violence": 5, "profanity": 99})

@@ -10,7 +10,7 @@ ADULT_DIMENSIONS = ("sexual", "violence")
 DIMENSION_LABEL = {"violence": "Kekerasan", "sexual": "Konten seksual", "profanity": "Bahasa kasar"}
 RATING_RULES = (
     ("Explicit", (("sexual", 3, 3),)),
-    ("Mature", (("violence", 15, 3), ("sexual", 1, 2))),
+    ("Mature", (("violence", 30, 3), ("sexual", 1, 2))),
     ("Teen", (("violence", 3, 2), ("sexual", 0.5, 2))),
 )
 

@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.db.database import SessionLocal
 from app.ml.analyzer import summarize
+from app.core.config import settings
 from app.core.security import has_tier
 from app.db.models import Document, User
 from app.services import heaviness
@@ -17,7 +18,7 @@ from app.services.summarizer import SummaryError, configured
 log = logging.getLogger("uvicorn.error")
 
 _queue: "queue.Queue[int]" = queue.Queue()
-_worker: threading.Thread | None = None
+_workers: list[threading.Thread] = []
 
 
 def enqueue(doc_id: int) -> None:
@@ -86,20 +87,19 @@ def _start_summary(db, doc_id: int) -> None:
         db.rollback()
 
 
-def _loop() -> None:
+def _loop(source: "queue.Queue[int]") -> None:
     while True:
-        doc_id = _queue.get()
+        doc_id = source.get()
         try:
             process(doc_id)
         except Exception:
             log.exception("Worker analisis: dokumen %s dilewati", doc_id)
         finally:
-            _queue.task_done()
+            source.task_done()
 
 
 def start_worker() -> None:
-    global _worker
-    if _worker is not None:
+    if _workers:
         return
     with SessionLocal() as db:
         pending = db.scalars(
@@ -109,5 +109,7 @@ def start_worker() -> None:
         enqueue(doc_id)
     if pending:
         log.info("%d dokumen belum selesai dimasukkan kembali ke antrean.", len(pending))
-    _worker = threading.Thread(target=_loop, name="analysis-worker", daemon=True)
-    _worker.start()
+    for number in range(1, max(1, settings.analysis_workers) + 1):
+        worker = threading.Thread(target=_loop, args=(_queue,), name=f"analysis-worker-{number}", daemon=True)
+        _workers.append(worker)
+        worker.start()

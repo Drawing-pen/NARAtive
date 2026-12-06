@@ -26,3 +26,4 @@ backend/htmlcov/
 # hasil uji yang dihasilkan alat dan berkas uji pribadi
 backend/hasil_pytest.xml
 docs/pengujian/berkas_uji/
+file demo narative/
