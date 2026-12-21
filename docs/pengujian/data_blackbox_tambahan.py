@@ -32,7 +32,7 @@ BLACKBOX_TAMBAHAN = [
     S(AKN, "Masuk dengan isian aneh (bukan serangan nyata, hanya memastikan tidak error)", "Email  ' OR 1=1 --  dan sandi apa saja", "Pesan biasa ('Email atau kata sandi salah.' atau peringatan format), tanpa halaman galat server"),
     S(AKN, "Token sesi dirusak di penyimpanan peramban", "DevTools, Application, Local Storage, ubah isi 'narative.auth' menjadi teks acak, muat ulang /koleksi", "Dialihkan ke halaman masuk; tidak ada layar putih atau galat tampil"),
     S(AKN, "Keluar di satu tab, tab lain masih terbuka", "Buka dua tab, keluar di tab pertama, lalu klik menu di tab kedua", "Tab kedua meminta masuk lagi tanpa data bocor"),
-    H(AKN, "Tetap masuk setelah muat ulang dan tutup-buka tab", "Masuk, muat ulang, tutup tab, buka situs lagi", "Tetap masuk (token berlaku 24 jam)"),
+    H(AKN, "Tetap masuk setelah muat ulang dan tutup-buka tab", "Masuk, muat ulang, tutup tab, buka situs lagi", "Tetap masuk (token berlaku 7 hari)"),
     S(AKN, "Atur ulang kata sandi: sandi baru terlalu pendek", "Di langkah kode, isi sandi baru 7 karakter", "Ditolak dengan pesan, kode belum hangus dan masih bisa dipakai"),
     S(AKN, "Atur ulang kata sandi: kirim kode ke email yang tidak terdaftar", "Isi email asing di /lupa-sandi", "Pesan 'Email ini belum pernah terdaftar.' tampil di bawah kolom email; tidak ada email masuk"),
     H(AKN, "Kirim ulang kode atur ulang kata sandi", "Di layar kode lupa sandi tekan 'Kirim ulang kode' setelah hitung mundur", "Email baru masuk, pesan 'Kode baru sudah dikirim.' tampil"),

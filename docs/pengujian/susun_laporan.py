@@ -346,7 +346,7 @@ def main():
     fill_list(P[68:72], [
         "Uji ulang BB148 (atur ulang kata sandi untuk email tidak terdaftar) dan BB318 (nama berkas PDF unduhan) pada sistem yang sudah diperbarui, lalu perbarui statusnya.",
         "Pertimbangkan akibat keamanan dari pesan 'Email ini belum pernah terdaftar.': pesan ini memudahkan penebakan email yang terdaftar, sehingga perlu dibarengi pembatasan jumlah permintaan per alamat.",
-        "Pantau pemakaian layanan AI dan notifikasi pembayaran karena sistem bergantung pada layanan pihak ketiga (Gemini, 9router, dan Midtrans), serta sediakan pesan galat yang ramah saat layanan tidak tersedia.",
+        "Pantau pemakaian layanan AI dan notifikasi pembayaran karena sistem bergantung pada layanan pihak ketiga (9router, OpenAI, dan Midtrans), serta sediakan pesan galat yang ramah saat layanan tidak tersedia.",
         "Pertahankan tes otomatis (pytest dan Playwright) pada setiap perubahan agar perbaikan, khususnya kuota, pembayaran, dan sesi pengguna, tidak menimbulkan kemunduran.",
     ])
 
